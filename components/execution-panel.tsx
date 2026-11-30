@@ -1,5 +1,6 @@
 'use client';
 import ReturnPotential from './return-potential';
+import BuyLimit from './buy-limit';
 
 import SaleImpact from './sale-impact';
 import { formatIST } from '../lib/time';
@@ -14,7 +15,7 @@ const H = 'mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted
 const chip = (ok: boolean) => cn('inline-flex h-5 items-center rounded-sm border px-1.5 text-[11px] font-semibold', ok ? 'border-gain/30 bg-gain-soft text-gain' : 'border-warn/30 bg-warn-soft text-warn');
 
 /** Technical price plan: limit, size, zone and invalidation from daily and 5-minute candles. Nothing is sent to a broker. */
-export default function ExecutionPanel({ target, onClose }: { target: { ticker: string; portfolio?: string; budget?: string; allowExit?: boolean; intent?: 'profit' }; onClose: () => void }) {
+export default function ExecutionPanel({ target, onClose, decision }: { decision?: {label:string;reason:string}; target: { ticker: string; portfolio?: string; budget?: string; allowExit?: boolean; intent?: 'profit' }; onClose: () => void }) {
   const [intent, setIntent] = useState(target.intent||'recommended');
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
@@ -89,10 +90,10 @@ export default function ExecutionPanel({ target, onClose }: { target: { ticker: 
 
   const ticket: [string, string, boolean?][] = p
     ? [
-        [p.side === 'buy' ? 'Buy limit' : p.side === 'sell' ? 'Sell limit' : 'Limit reference', money(p.limit, currency), true],
+        [p.side === 'buy' ? (p.canDraft?'Technical order limit':'Technical reference') : p.side === 'sell' ? 'Sell limit' : 'Limit reference', money(p.limit, currency), true],
         ['Quantity', p.quantity === null ? 'Not sized' : p.quantity.toLocaleString('en-IN', { maximumFractionDigits: 4 }), true],
         [p.side === 'buy' ? 'Entry zone' : 'Sell zone', p.zone ? p.zone.map((v: number) => money(v, currency)).join(' – ') : '—'],
-        ['Invalidation', money(p.invalidation, currency)],
+        ['Price that cancels this plan', money(p.invalidation, currency)],
         ...((p.side === 'buy'
           ? [
               ['Target 1 (resistance)', money(p.target1, currency)],
@@ -109,14 +110,15 @@ export default function ExecutionPanel({ target, onClose }: { target: { ticker: 
       <aside role="dialog" aria-modal="true" aria-label={`${target.ticker} technical price plan`} className="absolute inset-y-0 right-0 flex w-full max-w-[600px] flex-col border-l border-line bg-background shadow-2xl">
         <header className="flex items-start gap-3 border-b border-line bg-panel px-4 py-3">
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Price plan</div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Order check</div>
             <h2 className="font-mono text-lg font-semibold">{symbol(target.ticker)}</h2>
-            <p className="truncate text-xs text-muted-foreground">{target.portfolio || 'Choose a portfolio for sizing'} · daily trend + completed 5-minute candles</p>
+            <p className="truncate text-xs text-muted-foreground">{target.portfolio || 'Choose a portfolio for sizing'} · quantity, price and remaining checks</p>
           </div>
           <button onClick={onClose} aria-label="Close price plan" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground">
             <X className="size-4" />
           </button>
         </header>
+        {decision&&<div className="border-b border-line px-4 py-3 text-xs"><strong>{decision.label}</strong><p className="mt-1 text-muted-foreground">{decision.reason}</p>{intent==='exit'&&<p className="mt-1">You are exploring a full sale. This does not change the holding decision.</p>}</div>}
         <div className="flex items-center gap-2 border-b border-line px-4 py-2">
           <select
             aria-label="Price-plan scenario"
@@ -157,9 +159,10 @@ export default function ExecutionPanel({ target, onClose }: { target: { ticker: 
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">{p.decisionReason}</p>
+              {p.side==='buy'&&(p.buyLimit?<BuyLimit value={p.buyLimit} currency={currency} details/>:<p className="text-xs">Maximum buy price unavailable.</p>)}
 
               <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line [&>div]:bg-panel [&>div]:px-3 [&>div]:py-2">
-                {ticket.map(([k, v, strong]) => (
+                {ticket.slice(0,2).map(([k, v, strong]) => (
                   <div key={k}>
                     <dt className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground">{k}</dt>
                     <dd className={cn('font-mono tabular-nums', strong ? 'text-base font-semibold' : 'text-sm')}>{v}</dd>
@@ -195,7 +198,7 @@ export default function ExecutionPanel({ target, onClose }: { target: { ticker: 
 
               {p.blockers?.length > 0 && (
                 <div className="rounded-md border border-warn/40 bg-warn-soft p-3 text-xs">
-                  <strong className="text-warn">Why this purchase is not ready</strong>
+                  <strong className="text-warn">Why this {p.side==='sell'?'sale':'purchase'} is not ready</strong>
                   <ul className="mt-1 grid list-disc gap-0.5 pl-4">
                     {p.blockers.map((reason: string) => (
                       <li key={reason}>{reason}</li>
@@ -216,8 +219,9 @@ export default function ExecutionPanel({ target, onClose }: { target: { ticker: 
                 </ul>
               </section>
 
-              <section>
-                <h3 className={H}>Technical evidence</h3>
+              <details><summary className="cursor-pointer text-xs font-medium">Price levels and market indicators</summary>
+                <dl className="mt-2 grid grid-cols-2 gap-2 text-xs">{ticket.slice(2).map(([k,v])=><div key={k}><dt className="text-muted-foreground">{k}</dt><dd className="font-mono">{v}</dd></div>)}</dl>
+                <h3 className={H}>Supporting indicators</h3>
                 <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-3 [&>div]:bg-panel [&>div]:px-3 [&>div]:py-1.5">
                   {(
                     [
@@ -243,7 +247,7 @@ export default function ExecutionPanel({ target, onClose }: { target: { ticker: 
                   {t.dailySessions} daily sessions · {t.intradayBars} five-minute bars for {t.sessionDate}. Daily data through{' '}
                   {t.dailyThrough ? new Date(t.dailyThrough * 1000).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : 'unavailable'}. {t.method}
                 </p>
-              </section>
+              </details>
 
               <section>
                 <h3 className={H}>Before submitting</h3>

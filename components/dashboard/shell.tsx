@@ -21,7 +21,6 @@ import { cn } from '@/lib/utils';
 import { useApi } from '../../lib/client/use-api';
 import { invalidateResources } from '../../lib/client/resource-store';
 import { withHoldingSteps } from '../../lib/holding-steps';
-import { decisionAction } from '../../lib/trade-policy';
 import { date } from './shared';
 import AppClock from './clock';
 import ThemeSelector from './theme';
@@ -58,10 +57,10 @@ export const paths: Record<string, string> = {
 };
 
 const titles: Record<string, string> = {
-  Overview: 'Overview',
+  Overview: 'What needs my attention?',
   Holdings: 'Holdings',
-  Recommendations: 'Decisions',
-  'Deploy cash': 'Deploy cash',
+  Recommendations: 'What needs my attention?',
+  'Deploy cash': 'Where should I invest cash?',
   Transactions: 'Transactions',
   Framework: 'Investment framework',
   Settings: 'Settings',
@@ -71,11 +70,11 @@ const titles: Record<string, string> = {
 
 const subtitles: Record<string, string> = {
   Overview: 'Value, returns and what needs you across every portfolio.',
-  Holdings: 'Every position with its Jarvis gates, weight and price against value.',
-  Recommendations: 'Only what needs a decision. Mandatory checks block; warnings shrink the position.',
-  'Deploy cash': 'Screened companies, their investment cases and what your cash can buy today.',
+  Holdings: 'The same decision for each holding, with its value and next step.',
+  Recommendations: 'What to review, what to wait for and what could be bought.',
+  'Deploy cash': 'Possible purchases, amounts and reasons to keep cash.',
   Transactions: 'The read-only ledger behind every figure.',
-  Framework: 'The mandatory checks, the warnings and how they size a position.',
+  Framework: 'The rules behind your decisions and position sizes.',
   Settings: 'Research schedule, profit-taking rules and Discord alerts.',
   'AI reviews': 'Company research runs, their scope and what they concluded.',
   'Annual reports': 'Uploaded annual reports shared by every company review.',
@@ -83,8 +82,8 @@ const subtitles: Record<string, string> = {
 
 export const NAV: { group: string; items: [any, string, string?][] }[] = [
   { group: 'Portfolio', items: [[LayoutDashboard, 'Overview'], [BarChart3, 'Holdings'], [Clock, 'Transactions']] },
-  { group: 'Act', items: [[Sparkles, 'Recommendations', 'Decisions'], [Wallet, 'Deploy cash']] },
-  { group: 'Research', items: [[Activity, 'AI reviews'], [BookOpen, 'Annual reports'], [ShieldCheck, 'Framework']] },
+  { group: 'Act', items: [[Sparkles, 'Recommendations', 'Decisions'], [Wallet, 'Deploy cash', 'Invest cash']] },
+  { group: 'Research', items: [[Activity, 'AI reviews', 'Research'], [BookOpen, 'Annual reports'], [ShieldCheck, 'Framework', 'How it works']] },
 ];
 
 const INDEX_NAMES: Record<string, string> = { '^NSEI': 'NIFTY', '^BSESN': 'SENSEX', '^GSPC': 'S&P 500' };
@@ -99,7 +98,6 @@ function urlView(fallback: string) {
   );
 }
 
-const DECISION_ACTIONS = ['Trim', 'Trim review', 'Exit review', 'Profit review'];
 
 export default function DashboardShell({ initialView = 'Overview' }: { initialView?: string }) {
   const [view, setView] = useState(initialView);
@@ -112,12 +110,14 @@ export default function DashboardShell({ initialView = 'Overview' }: { initialVi
   const needsPortfolio = !['Settings', 'Framework', 'AI reviews', 'Annual reports'].includes(view);
   const snapshot = useApi('/api/portfolio', { enabled: needsPortfolio, interval: 60000 });
   const reviewContext=useApi('/api/analysis?holdings=1',{enabled:needsPortfolio,interval:60000,timeout:20000});
-  const data=useMemo(()=>withHoldingSteps(snapshot.data,reviewContext.error?{unavailable:true}:reviewContext.data),[snapshot.data,reviewContext.data,reviewContext.error]);
+  const data=useMemo(()=>withHoldingSteps(snapshot.data,reviewContext.error||snapshot.error?{unavailable:true}:reviewContext.data),[snapshot.data,snapshot.error,reviewContext.data,reviewContext.error]);
+  const currentSelection=selected&&data?.holdings?.find((h:any)=>h.ticker===selected.ticker&&h.portfolio===selected.portfolio);
+  useEffect(()=>{if(selected&&data&&!currentSelection)setSelected(null)},[selected,data,currentSelection]);
   const portfolios = data?.portfolios || [];
   const decisions = useMemo(
     () =>
       (data?.holdings || []).filter(
-        (h: any) => (portfolio === 'All portfolios' || h.portfolio === portfolio) && DECISION_ACTIONS.includes(decisionAction(h)),
+        (h: any) => (portfolio === 'All portfolios' || h.portfolio === portfolio) && h.decision?.group==='attention',
       ).length,
     [data, portfolio],
   );
@@ -171,7 +171,7 @@ export default function DashboardShell({ initialView = 'Overview' }: { initialVi
     setExecutionTarget({ ticker, portfolio, budget, allowExit, intent });
   };
   const refresh = () => {
-    if (needsPortfolio) void snapshot.refresh();
+    if (needsPortfolio) { void snapshot.refresh(); void reviewContext.refresh(); }
     invalidateResources(['/api/research/status']);
   };
 
@@ -449,10 +449,10 @@ export default function DashboardShell({ initialView = 'Overview' }: { initialVi
         onSelectHolding={(h) => setSelected(h)}
       />
 
-      {selected && (
+      {currentSelection && (
         <ModuleBoundary name="Holding details">
           <Suspense fallback={<ModuleLoading />}>
-            <Drawer selected={data?.holdings?.find((h:any)=>h.ticker===selected.ticker&&h.portfolio===selected.portfolio)||selected} setSelected={setSelected} showExecution={showExecution} />
+            <Drawer policy={data?.decisionPolicy} selected={currentSelection} setSelected={setSelected} showExecution={showExecution} />
           </Suspense>
         </ModuleBoundary>
       )}
@@ -460,7 +460,7 @@ export default function DashboardShell({ initialView = 'Overview' }: { initialVi
         <ModuleBoundary name="Price plan">
           <Suspense fallback={<ModuleLoading />}>
             <div>
-              <Execution target={executionTarget} onClose={() => setExecutionTarget(null)} />
+              <Execution decision={data?.holdings?.find((h:any)=>h.ticker===executionTarget.ticker&&h.portfolio===executionTarget.portfolio)?.decision} target={executionTarget} onClose={() => setExecutionTarget(null)} />
             </div>
           </Suspense>
         </ModuleBoundary>

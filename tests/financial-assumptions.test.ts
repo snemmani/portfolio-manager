@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {multiYear} from '../lib/jarvis-gates';
-import {financialAssumptionIssues,financialAssumptionReview,periodEnd} from '../lib/financial-assumptions';
+import {financialAssumptionIssues,financialAssumptionReview,periodEnd,samePeriod,withCurrentBridge,isBridgeBlocker} from '../lib/financial-assumptions';
 import {fundamentalCheck} from '../lib/fundamental-policy';
 import {validateFundamentals} from '../lib/fundamental-contract';
 import {forecastLogRow} from '../lib/forecast-calibration';
@@ -15,6 +15,21 @@ withFinancialAssumptions(r,{inputs:{bookPerShare:100}});
 assert.deepEqual(financialAssumptionIssues(r,true),[]);
 const policy=(x:any)=>({fundamentalPolicy:'investor-v1',fundamentalReviews:{'PFC.NS':x},companyGates:{'PFC.NS':{financial:true,currency:'INR'}}});
 assert(fundamentalCheck(policy(r),'PFC.NS',50).clear);
+// Reported-figure evidence: a fiscal year may be written as a range ending on the statement date, and 52/53-week years end up to a week early.
+{const x=structuredClone(r);x.financialAssumptions.evidence.period=`${+r.statementPeriod.slice(0,4)-1}${r.statementPeriod.slice(4)} to ${r.statementPeriod}`;assert.deepEqual(financialAssumptionIssues(x,true),[],'fiscal-year range');
+ assert(samePeriod('2025-12-27','2025-12-31'));assert(!samePeriod('2025-12-20','2025-12-31'));assert(!samePeriod('2026-01-02','2025-12-31'));
+ x.financialAssumptions.evidence.period=`2020-01-01 to 2021-01-01`;assert.match(financialAssumptionIssues(x,true).join(' '),/current reporting period/,'An older fiscal year still fails');}
+// Bridge failures saved in returnWarnings at validation time are dropped on load; the purchase gate evaluates the bridge live.
+{const saved={...structuredClone(r),returnWarnings:['Financial inputs need a current reporting period, entity scope, metric definitions and precise primary-source references.','The forward forecast needs positive current and year-5 EPS.']};
+ assert.deepEqual(withCurrentBridge(saved).returnWarnings,['The forward forecast needs positive current and year-5 EPS.']);}
+// Reviews stored by the superseded interim bridge: only its messages are dropped; the current bridge re-checks the numbers at purchase.
+{const legacy:any={...structuredClone(r),decision:'incomplete',blockingReasons:['Historical P/E needs a sourced lookback definition, calculation locator and matching value.','Opening-book ROE, retained earnings, other equity movements and forecast book/EPS growth do not reconcile.'],gaps:['Historical P/E needs a sourced lookback definition, calculation locator and matching value.']};delete legacy.financialAssumptionWarnings;
+ const m=withCurrentBridge(legacy);assert.equal(m.decision,'supported');assert.deepEqual(m.blockingReasons,[]);assert.equal(m.supersededBridgeBlockers.length,2);assert.deepEqual(withCurrentBridge(m),m,'idempotent');
+ assert(fundamentalCheck(policy(m),'PFC.NS',50).clear,'Numbers that pass the standard bridge are no longer blocked');
+ const broken=structuredClone(legacy);broken.financialAssumptions.multipleEvidence.period='5-year lookback (FY2022-FY2026)';
+ assert.equal(fundamentalCheck(policy(withCurrentBridge(broken)),'PFC.NS',50).status,'financial-reconciliation','A real current-bridge failure still blocks with the current message');
+ const mixed=withCurrentBridge({...legacy,blockingReasons:[...legacy.blockingReasons,'Recent company results from a primary source are required.']});assert.equal(mixed.decision,'incomplete');assert.deepEqual(mixed.blockingReasons,['Recent company results from a primary source are required.']);
+ const current={...structuredClone(legacy),financialAssumptionWarnings:[]};assert.equal(withCurrentBridge(current),current,'Current-bridge reviews are untouched');}
 for(const mutate of [
  (x:any)=>delete x.financialAssumptions,
  (x:any)=>x.financialAssumptions.payoutRatio=.35,
@@ -30,7 +45,7 @@ for(const mutate of [
  (x:any)=>x.financialAssumptions.evidence.period='2099-03-31',
 ]){
  const bad=structuredClone(r);mutate(bad);
- assert(financialAssumptionIssues(bad,true).length);
+ assert(financialAssumptionIssues(bad,true).length);assert(financialAssumptionIssues(bad,true).every(isBridgeBlocker),'Every bridge blocker is recognised when normalising stored reviews');
  assert.equal(fundamentalCheck(policy(bad),'PFC.NS',50).clear,false,'Prose/source-backed passes cannot bypass an inconsistent numerical bridge');
  assert.equal(fundamentalCheck(policy(bad),'PFC.NS',50).status,'financial-reconciliation');
  assert.equal(fundamentalCheck(policy(bad),'PFC.NS',50,undefined,Date.now(),'business').clear,true,'The bridge gates buying only; holding and sale decisions use the business case');
@@ -49,7 +64,7 @@ for(const bad of ['5-year lookback (FY2022-FY2026)','2026-03-31 to 2021-03-31','
 // A missing bridge holds back the purchase forecast but does not downgrade a source-backed business case.
 const raw:any=fundamentalFixture();delete raw.financialAssumptions;
 const validated=validateFundamentals([raw],{fundamentalPolicy:'investor-v1',fundamentalScope:[{ticker:raw.ticker,currency:'INR',price:50}],fundamentalProfiles:{[raw.ticker]:{website:'https://issuer.example'}}},raw.sources.map((s:any)=>({ticker:raw.ticker,url:s.url,reachable:true})))[0];
-assert.equal(validated.decision,'supported');assert(validated.returnWarnings.some((s:string)=>s.includes('Financial assumptions')));assert(!validated.blockingReasons.some((s:string)=>s.includes('Financial assumptions')));
+assert.equal(validated.decision,'supported');assert(validated.financialAssumptionBlockers.some((s:string)=>s.includes('Financial assumptions')),'Recorded for audit');assert(!validated.returnWarnings.some(isBridgeBlocker),'Not duplicated into return warnings');assert(!validated.blockingReasons.some((s:string)=>s.includes('Financial assumptions')));
 assert.equal(fundamentalCheck({fundamentalPolicy:'investor-v1',fundamentalReviews:{[raw.ticker]:validated}},raw.ticker,50).status,'financial-reconciliation');
 // The log must use the exact same binding code scenario, not the more optimistic research target.
 const intrinsic={value:40,inputs:{bookPerShare:100,roePct:20,growthPct:5,discountPct:12}};
@@ -65,6 +80,6 @@ for(let i=1;i<=2000;i++){
  withFinancialAssumptions(x,{inputs:{bookPerShare:f.epsNow/.2}});
  assert.deepEqual(financialAssumptionIssues(x,true),[]);
  x.financialAssumptions.lender.bookGrowth+=.01;
- assert(financialAssumptionIssues(x,true).length,'A one-point growth inconsistency must fail');
+ assert(financialAssumptionIssues(x,true).length,'A one-point growth inconsistency must fail');assert(financialAssumptionIssues(x,true).every(isBridgeBlocker));
 }
-console.log('PASS: standard-definition financial bridges, purchase-only gating, cross-source warnings, lookback periods, balancing-figure flags, captured-model logging and 2,000 lender stress cases');
+console.log('PASS: standard-definition financial bridges, purchase-only gating, cross-source warnings, lookback and fiscal-year periods, superseded interim-bridge blockers, balancing-figure flags, captured-model logging and 2,000 lender stress cases');

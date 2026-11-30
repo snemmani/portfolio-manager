@@ -2,7 +2,7 @@
 import ReturnPotential from '../return-potential';
 import {fundamentalCheck,FUNDAMENTAL_POLICY} from '../../lib/fundamental-policy';
 import {businessModel} from '../../lib/business-model';
-import {hasUsableBuyCeiling} from '../../lib/buy-ceiling';
+import {purchaseLimit} from '../../lib/buy-ceiling';
 
 import { Check, X, HelpCircle, Minus, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -61,7 +61,7 @@ export function ImpliedGrowth({ reverse }: { reverse: any }) {
 }
 
 /** Full checklist with details, warnings, valuation band and reverse DCF (holding drawer). */
-export function JarvisScorecard({ scorecard, price, currency, research, researchContext }: { scorecard: any; price?: number | null; currency?: string; research?: any; researchContext?: any }) {
+export function JarvisScorecard({ scorecard, price, currency, research, researchContext, portfolioBuyLimit }: { scorecard: any; price?: number | null; currency?: string; research?: any; researchContext?: any; portfolioBuyLimit?:number|null }) {
   if (!scorecard?.gates?.length)
     return <p className="rounded-md border border-line bg-panel p-3 text-xs text-muted-foreground">Multi-year statements are not available yet. Financial checks and an approved buy ceiling are unavailable; no purchase is approved.</p>;
   const ticker=research?.ticker||'company';
@@ -72,7 +72,7 @@ export function JarvisScorecard({ scorecard, price, currency, research, research
   const m = scorecard.metrics || {};
   const fmt = (v: any, suffix = '') => (Number.isFinite(v) ? `${Math.round(v * 10) / 10}${suffix}` : '—');
   const deferred=scorecard.gates.some((g:any)=>g.status==='deferred');
-  const verdict = scorecard.status === 'eligible' ? [deferred?'Initial screen passed — research checks pending':'Initial financial screen passed', 'border-gain/40 bg-gain-soft text-gain'] : scorecard.status === 'rejected' ? ['A mandatory check fails', 'border-loss/40 bg-loss-soft text-loss'] : ['Evidence or conviction is short', 'border-warn/40 bg-warn-soft text-warn'];
+  const verdict = scorecard.status === 'eligible' ? [deferred?'Financial evidence — some checks need research':'Financial evidence', 'border-line bg-panel'] : scorecard.status === 'rejected' ? ['A mandatory check fails', 'border-loss/40 bg-loss-soft text-loss'] : ['Evidence or conviction is short', 'border-warn/40 bg-warn-soft text-warn'];
   return (
     <div className="grid gap-3 text-sm">
       <div className={cn('rounded-md border px-3 py-2', verdict[1])}>
@@ -120,8 +120,8 @@ export function JarvisScorecard({ scorecard, price, currency, research, research
       )}
 
       <ReturnPotential value={checked?.returnPotential} currency={currency} />
-      <ValuationBand price={price} currency={currency} scorecard={scorecard} maxEntry={checked?.valuation?.maxEntry} enforcedCeiling={hasUsableBuyCeiling(checked)?checked?.valuation?.ceiling:null} returnCeiling={checked?.valuation?.returnCeiling} missingReason={checked?.reason||'A current, source-backed company review and maximum entry price are required.'} />
-      <ReverseDcfBlock reverse={scorecard.reverseDcf} />
+      <ValuationBand price={price} currency={currency} scorecard={scorecard} maxEntry={checked?.valuation?.maxEntry} enforcedCeiling={portfolioBuyLimit===undefined?purchaseLimit(checked)?.price??null:portfolioBuyLimit} returnCeiling={checked?.valuation?.returnCeiling} missingReason={checked?.reason||'A current, source-backed company review and maximum entry price are required.'} />
+      <details><summary className="cursor-pointer text-xs">Growth assumed by today’s price</summary><ReverseDcfBlock reverse={scorecard.reverseDcf} /></details>
 
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4 [&>div]:bg-panel [&>div]:px-3 [&>div]:py-2">
         {(
@@ -191,10 +191,7 @@ function ValuationBand({ price, currency, scorecard, maxEntry, missingReason, en
   const research = Number.isFinite(maxEntry) && (maxEntry as number) > 0 ? (maxEntry as number) : null;
   const points = (
     [
-      { key: 'Code value', v: value, dot: 'bg-brand' },
-      { key: 'Research max entry', v: research, dot: 'bg-info' },
-      { key: 'Return entry ceiling', v: returnCeiling, dot: 'bg-warn' },
-      { key: 'Enforced buy ceiling', v: enforcedCeiling, dot: 'bg-gain' },
+      { key: 'Maximum buy price', v: enforcedCeiling, dot: 'bg-gain' },
       { key: 'Price', v: price, dot: 'bg-foreground' },
     ] as { key: string; v: any; dot: string }[]
   ).filter((p) => Number.isFinite(p.v));
@@ -205,16 +202,14 @@ function ValuationBand({ price, currency, scorecard, maxEntry, missingReason, en
   return (
     <div className="rounded-md border border-line bg-panel p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <span className={label}>{ceiling===null?'Valuation references — buy ceiling unavailable':'Margin of safety'}</span>
+        <span className={label}>{ceiling===null?'Buy price unavailable':'Price and buy limit'}</span>
         {ceiling!==null && Number.isFinite(price) && (
           <span className={cn('text-xs font-semibold', below ? 'text-gain' : 'text-loss')}>
-            {below ? `${Math.round((1 - (price as number) / ceiling) * 100)}% below the buy ceiling` : `Needs a ${Math.round((1 - ceiling / (price as number)) * 100)}% fall to reach the buy ceiling`}
+            {below ? `${Math.round((1 - (price as number) / ceiling) * 100)}% below the buy limit` : `Needs a ${Math.round((1 - ceiling / (price as number)) * 100)}% fall to reach the buy limit`}
           </span>
         )}
       </div>
-      {ceiling===null&&<p className="mb-3 text-xs text-warn"><strong>No approved buy ceiling.</strong> {missingReason} Code value is a formula estimate and cannot approve a purchase on its own.</p>}
-      {scorecard.businessModel&&<p className="mb-2 text-xs text-muted-foreground"><strong>{scorecard.businessModel.label}</strong> · {scorecard.businessModel.model==='lender-pb'?'Lender price-to-book model':scorecard.businessModel.model==='earnings-power'?'Operating earnings-power model':'Sector-specific researched valuation required'}</p>}
-      {!Number.isFinite(value)&&<p className="mb-2 text-xs text-muted-foreground">Code value unavailable. {scorecard.businessModel?.checks||'Comparable valuation inputs are required.'}</p>}
+      {ceiling===null&&<p className="mb-3 text-xs text-warn"><strong>No maximum buy price available.</strong> {missingReason} A formula estimate alone cannot approve a purchase.</p>}
       <div className="relative h-3 rounded-full bg-raised">
         {ceiling!==null && <span className="absolute inset-y-0 left-0 rounded-full bg-gain/25" style={{ width: `${(ceiling / max) * 100}%` }} />}
         {points.map((p) => (
@@ -229,6 +224,13 @@ function ValuationBand({ price, currency, scorecard, maxEntry, missingReason, en
           </span>
         ))}
       </div>
+      {ceiling!==null&&<p className="mt-2 text-xs text-muted-foreground">The green range shows prices at or below the maximum buy price. Other purchase checks still apply.</p>}
+      <details className="mt-2 text-xs text-muted-foreground"><summary className="cursor-pointer">How the buy limit is calculated</summary><p className="my-2">The app uses the lowest applicable limit: the researched buy price, the formula valuation when applicable, and the price needed to meet your return target and downside rule. A missing required check leaves the buy limit unavailable.</p>
+      {scorecard.businessModel&&<p className="mb-2 text-xs text-muted-foreground"><strong>{scorecard.businessModel.label}</strong> · {scorecard.businessModel.model==='lender-pb'?'Lender price-to-book model':scorecard.businessModel.model==='earnings-power'?'Operating earnings-power model':'Sector-specific researched valuation required'}</p>}
+      {!Number.isFinite(value)&&<p className="mb-2 text-xs text-muted-foreground">Formula estimate unavailable. {scorecard.businessModel?.checks||'Comparable valuation inputs are required.'}</p>}
+
+        <p>Formula estimate: {Number.isFinite(value)?fmt(value):'Unavailable'}</p><p>Research buy limit: {research!==null?fmt(research):'Unavailable'}</p><p>Return-based limit: {typeof returnCeiling==='number'&&Number.isFinite(returnCeiling)?fmt(returnCeiling):'Unavailable'}</p>
+      </details>
       {scorecard?.intrinsic?.binding === false && <small className="mt-1 block text-[11px] text-muted-foreground">{scorecard.intrinsic.note}</small>}
     </div>
   );

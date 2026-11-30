@@ -19,7 +19,7 @@ export default function ResearchView({ data, portfolio }: ViewProps) {
           <p>Company research runs on the server, independent of this page. Navigate away and come back to the saved status and history.</p>
           <p>Technical and event checks have their own schedule and continue while an AI review runs.</p>
           <p>Annual-report summaries are made once and reused; a review fetches specific pages only when it needs more evidence.</p>
-          <p>The service uses your Antigravity account and never switches to API billing.</p>
+          <p>The service uses your Claude Code account and never switches to API billing.</p>
         </div>
       </Panel>
     </div>

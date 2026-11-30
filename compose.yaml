@@ -4,7 +4,7 @@ x-common: &common
   build:
     context: .
     additional_contexts:
-      agy_runtime: ./docker/runtime
+      claude_runtime: ./docker/runtime
   environment:
     TZ: Asia/Kolkata
   restart: unless-stopped
@@ -58,7 +58,7 @@ services:
       web:
         condition: service_healthy
     volumes:
-      - ./docker/private/antigravity:/home/node/.gemini/antigravity-cli
+      - ./docker/private/claude:/home/node/.claude
       - research_sources:/sources
   market:
     <<: *common

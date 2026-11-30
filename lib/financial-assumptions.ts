@@ -37,6 +37,36 @@ export function periodEnd(period:any,range=false):string|null{
  return m&&isoDate(m[1])&&isoDate(m[2])&&m[1]<m[2]?m[2]:null;
 }
 
+/** Same reporting period: 52/53-week fiscal years end up to a week before the calendar month-end that data providers report. */
+export function samePeriod(a:string|null,b:any):boolean{
+ if(!a||typeof b!=='string'||!isoDate(b))return false;
+ const gap=Date.parse(b)-Date.parse(a);
+ return gap>=0&&gap<=7*86400000;
+}
+
+/** Blocker text from the interim bridge that shared this version label before definitions were standardised. */
+const SUPERSEDED_BRIDGE=[/^Historical P\/E needs a sourced lookback definition, calculation locator/,/^Opening-book ROE, retained earnings, other equity movements/,/^Owner book per share differs from the supplied financial statements/,/^Reported EPS differs from the supplied statements; reconcile the statement basis/];
+/** Every blocker this bridge can produce (kept beside the messages below; a test checks generated blockers match). */
+const BRIDGE_BLOCKERS=[/^Financial assumptions need reconciliation: a sourced numerical/,/^Financial inputs need a current reporting period/,/^Reported EPS, normalization adjustments/,/^Explain and source the per-share earnings normalization/,/^The five-year EPS forecast does not reconcile/,/^Dividend per share does not reconcile/,/^The researched five-year target must reconcile/,/^Historical P\/E needs a sourced lookback/,/^A lender requires owner book value/,/^Lender book value, ROE and book-growth/,/^Book growth .* does not reconcile with the sustainable growth rate/,/^Explain and source the buyback/,/^The P\/B target and EPS × P\/E target/,/^Lender (capital|assetQuality) needs/,/^Capital and asset-quality ratios/];
+export const isBridgeBlocker=(s:any)=>typeof s==='string'&&[...BRIDGE_BLOCKERS,...SUPERSEDED_BRIDGE].some(x=>x.test(s));
+/** Normalise a stored review to the current bridge. The bridge is evaluated live by the purchase gate, so copies saved at
+ * validation time (in returnWarnings, or interim-bridge blockers) go stale when the rules change and are dropped here.
+ * A review blocked only by interim-bridge messages returns to the researcher's supported decision when it carries a
+ * valuation and forecast; the purchase gate then applies the current bridge to its numbers. */
+export function withCurrentBridge(r:any){
+ if(!r?.financialAssumptions)return r;
+ let out=r;
+ if(Array.isArray(r.returnWarnings)&&r.returnWarnings.some(isBridgeBlocker))out={...out,returnWarnings:r.returnWarnings.filter((w:any)=>!isBridgeBlocker(w))};
+ if(!('financialAssumptionWarnings' in r)&&Array.isArray(r.blockingReasons)){
+  const stale=(b:any)=>typeof b==='string'&&SUPERSEDED_BRIDGE.some(x=>x.test(b)),keep=r.blockingReasons.filter((b:any)=>!stale(b));
+  if(keep.length!==r.blockingReasons.length){
+   const restore=r.decision==='incomplete'&&!keep.length&&positive(r.valuation?.maxEntry)&&!!r.valuation?.returnProjection;
+   out={...out,blockingReasons:keep,gaps:(r.gaps||[]).filter((g:any)=>!stale(g)),decision:restore?'supported':r.decision,supersededBridgeBlockers:r.blockingReasons.filter(stale)};
+  }
+ }
+ return out;
+}
+
 export type FinancialAssumptionReview={blockers:string[];warnings:string[]};
 
 export function financialAssumptionReview(review:any,lender=false,observed:any=null):FinancialAssumptionReview{
@@ -45,10 +75,10 @@ export function financialAssumptionReview(review:any,lender=false,observed:any=n
  const blockers:string[]=[],warnings:string[]=[],fail=(s:string)=>blockers.push(s),warn=(s:string)=>warnings.push(s);
  const sources=review.sources||[],researched=Date.parse(review.researchedAt||new Date().toISOString());
  const cited=(e:any,primaryOnly:boolean)=>Array.isArray(e.sourceIds)&&e.sourceIds.length>0&&e.sourceIds.every((id:any)=>sources.some((s:any)=>s.id===id&&s.reachable&&(!primaryOnly||s.primary||s.uploaded&&s.identityMatched)));
- const evidence=(e:any,{range=false,primaryOnly=true}={})=>{const end=e?periodEnd(e.period,range):null;return !!e&&['standalone','consolidated'].includes(e.scope)&&end!==null&&Date.parse(end)<=researched&&text(e.definition)&&text(e.locator)&&cited(e,primaryOnly);};
+ const evidence=(e:any,{primaryOnly=true}={})=>{const end=e?periodEnd(e.period,true):null;return !!e&&['standalone','consolidated'].includes(e.scope)&&end!==null&&Date.parse(end)<=researched&&text(e.definition)&&text(e.locator)&&cited(e,primaryOnly);};
 
- // Reported figures come from the filings (primary sources).
- if(!evidence(a.evidence)||a.evidence.period!==review.statementPeriod)fail('Financial inputs need a current reporting period, entity scope, metric definitions and precise primary-source references.');
+ // Reported figures come from the filings (primary sources). A fiscal year may be written as its end date or as "start to end".
+ if(!evidence(a.evidence)||!samePeriod(periodEnd(a.evidence.period,true),review.statementPeriod))fail('Financial inputs need a current reporting period, entity scope, metric definitions and precise primary-source references.');
  if(!positive(a.reportedEps)||!finite(a.normalizationPerShare)||!positive(a.normalizedEps)||!close(a.reportedEps+a.normalizationPerShare,a.normalizedEps)||p&&!close(a.normalizedEps,p.epsNow))fail('Reported EPS, normalization adjustments and forecast starting EPS do not reconcile.');
  if(a.normalizationPerShare!==0&&!text(a.normalizationReason))fail('Explain and source the per-share earnings normalization adjustment.');
  if(positive(observed?.eps)&&positive(a.reportedEps)&&relGap(a.reportedEps,observed.eps)>CROSS_CHECK.relative)warn(`Reported EPS ${a.reportedEps} differs from the statement-derived ${+observed.eps.toFixed(2)} by ${pct(relGap(a.reportedEps,observed.eps))}. Statement-derived EPS uses total net income and current shares; check owners' profit, scope and share basis.`);
@@ -59,7 +89,7 @@ export function financialAssumptionReview(review:any,lender=false,observed:any=n
  if(!finite(a.payoutRatio)||a.payoutRatio<0||a.payoutRatio>1||!close(a.normalizedEps*a.payoutRatio,p.dividendPerShare))fail('Dividend per share does not reconcile with normalized EPS and the stated payout ratio.');
  if(!positive(p.exitPe)||!close(p.year5Eps*p.exitPe,p.year5Value))fail('The researched five-year target must reconcile with projected EPS and the proposed exit P/E before applying the conservative cap.');
  // Historical P/E is a market statistic: issuers do not publish it, so reputable data providers are acceptable and a lookback range is expected.
- if(!evidence(a.multipleEvidence,{range:true,primaryOnly:false})||!positive(a.historicalMedianPe)||!close(a.historicalMedianPe,p.historicalMedianPe))fail('Historical P/E needs a sourced lookback (YYYY-MM-DD to YYYY-MM-DD), definition, calculation locator and matching value.');
+ if(!evidence(a.multipleEvidence,{primaryOnly:false})||!positive(a.historicalMedianPe)||!close(a.historicalMedianPe,p.historicalMedianPe))fail('Historical P/E needs a sourced lookback (YYYY-MM-DD to YYYY-MM-DD), definition, calculation locator and matching value.');
 
  if(lender){
   const b=a.lender;
@@ -79,7 +109,7 @@ export function financialAssumptionReview(review:any,lender=false,observed:any=n
   if(finite(observed?.roe)&&positive(b.roe)&&Math.abs(b.roe-observed.roe/100)>CROSS_CHECK.rate)warn(`ROE ${pct(b.roe)} differs from the statement ROE on average equity (${pct(observed.roe/100)}).`);
   for(const key of ['capital','assetQuality']){const m=b[key];if(!evidence(m)||!finite(m.value)||!finite(m.secondaryValue)||m.value<0||m.value>100||m.secondaryValue<0||m.secondaryValue>m.value)fail(`Lender ${key} needs internally consistent ratios, dates, scope and primary evidence.`);}
   if(b.capital?.scope!==b.assetQuality?.scope)fail('Capital and asset-quality ratios use different entity scopes; provide a consistent standalone or consolidated assessment.');
-  if(b.capital?.period!==b.assetQuality?.period)fail('Capital and asset-quality ratios must use the same reporting period.');
+  if(periodEnd(b.capital?.period,true)!==periodEnd(b.assetQuality?.period,true))fail('Capital and asset-quality ratios must use the same reporting period.');
  }
  return {blockers:[...new Set(blockers)],warnings:[...new Set(warnings)]};
 }

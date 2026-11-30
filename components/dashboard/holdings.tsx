@@ -7,10 +7,9 @@ import { useHoldings } from './view-data';
 import type { ViewProps } from './types';
 import { HoldingsGrid } from '../terminal/holdings-grid';
 import { Panel, Segmented } from '../terminal/ui';
-import { actionLabel } from '../../lib/recommendation-order';
 import { inr } from '../terminal/format';
 
-const ORDER = ['Trim', 'Trim review', 'Exit review', 'Profit review', 'Watch', 'Add candidate', 'Hold', 'Locked'];
+const FILTERS=[['attention','Needs attention'],['buy','Consider buying'],['wait','Waiting'],['quiet','No change']];
 
 export default function HoldingsView({ data, portfolio, setSelected }: ViewProps) {
   const holdings = useHoldings(data, portfolio);
@@ -19,11 +18,11 @@ export default function HoldingsView({ data, portfolio, setSelected }: ViewProps
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const h of holdings) c[h.action] = (c[h.action] || 0) + 1;
+    for (const h of holdings) c[h.decision?.group||'wait'] = (c[h.decision?.group||'wait'] || 0) + 1;
     return c;
   }, [holdings]);
-  const actions = Object.keys(counts).sort((a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99));
-  const visible = filter === 'All' ? holdings : holdings.filter((h: any) => h.action === filter);
+
+  const visible = filter === 'All' ? holdings : holdings.filter((h: any) => h.decision?.group === filter);
   const value = visible.reduce((n: number, h: any) => n + (h.value || 0), 0);
 
   const csv = () => {
@@ -32,7 +31,7 @@ export default function HoldingsView({ data, portfolio, setSelected }: ViewProps
       ['Portfolio', 'Ticker', 'Shares', 'Price', 'Currency', 'Value INR', 'Weight %', 'Action', 'Quote time'],
       ...visible
         .filter((h: any) => `${h.ticker} ${h.sector} ${h.portfolio}`.toLowerCase().includes(q))
-        .map((h: any) => [h.portfolio, h.ticker, h.shares, h.price, h.currency, h.value, h.weight, h.action==='Add candidate'?(h.purchaseStep?.label||'Checking next step…'):actionLabel(h.action), date(h.quote?.time)]),
+        .map((h: any) => [h.portfolio, h.ticker, h.shares, h.price, h.currency, h.value, h.weight, h.decision?.label||'Updating decision', date(h.quote?.time)]),
     ];
     const blob = new Blob([rows.map((r: any[]) => r.map((v) => '"' + String(v ?? '').replaceAll('"', '""') + '"').join(',')).join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -45,7 +44,7 @@ export default function HoldingsView({ data, portfolio, setSelected }: ViewProps
 
   return (
     <Panel
-      title="Open positions"
+      title="Your holdings"
       meta={`${visible.length} · ${inr(value)}`}
       flush
       actions={
@@ -69,7 +68,7 @@ export default function HoldingsView({ data, portfolio, setSelected }: ViewProps
         <Segmented
           value={filter}
           onChange={setFilter}
-          options={[{ value: 'All', label: 'All', count: holdings.length }, ...actions.map((a) => ({ value: a, label: a==='Add candidate'?'Screened holdings':actionLabel(a), count: counts[a] }))]}
+          options={[{ value: 'All', label: 'All', count: holdings.length }, ...FILTERS.map(([value,label]) => ({ value,label,count:counts[value]||0 }))]}
           className="flex-nowrap"
         />
       </div>

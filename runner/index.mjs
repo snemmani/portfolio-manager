@@ -8,8 +8,8 @@ import {promisify} from 'node:util';
 import {readFile,writeFile,unlink,mkdir,chmod} from 'node:fs/promises';
 import {hostname} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {newResearchThread,verifyAuthentication,researchEnvironment} from './antigravity.mjs';
-import {researchPrompt,researchOutputSchema,documentPreparationPrompt,documentPreparationSchema,validateRecommendations,primarySource} from '../.runner-private/research-contract.mjs';
+import {newResearchThread,verifyAuthentication,researchEnvironment} from './claude.mjs';
+import {researchPrompt,researchOutputSchema,documentPreparationPrompt,documentPreparationSchema,researchSourceAllowed} from '../.runner-private/research-contract.mjs';
 const PREP_MINUTES=45; // one-off annual-report summary allowance (cached afterwards)
 const root=new URL('../',import.meta.url),privateDir=new URL('.runner-private/',root),work=fileURLToPath(new URL('work/',privateDir));
 const credentials=JSON.parse(await readFile(new URL('connection.json',privateDir),'utf8'));
@@ -24,7 +24,7 @@ const safeError=e=>String(e?.message||e).replace(/(?:sk-[\w-]+|Bearer\s+\S+)/g,'
 async function call(payload){const r=await fetch(new URL('/api/runner',origin),{method:'POST',headers:secretHeaders,body:JSON.stringify(payload),redirect:'manual',signal:AbortSignal.timeout(payload.operation==='progress'?5000:60000)});if(!r.ok)throw Object.assign(Error('Dashboard runner endpoint HTTP '+r.status),{status:r.status});return r.json();}
 async function runJob(job){
  let stopped=false,heartbeatError=null,reportSession=null;const jobAbort=new AbortController();const progress=createProgressReporter(payload=>call({operation:'progress',leaseToken:job.leaseToken,progress:payload}),{onLeaseLost:()=>jobAbort.abort(),log:event=>console.error(logTime()+' '+JSON.stringify(event))});
- // The lease is renewed while Antigravity works. A network outage never authorizes
+ // The lease is renewed while Claude Code works. A network outage never authorizes
  // a second run; completion is retried with the same lease and report.
  const heartbeat=setInterval(()=>{if(!stopped)call({operation:'heartbeat',leaseToken:job.leaseToken}).catch(e=>{heartbeatError=safeError(e);if(e.status===409)jobAbort.abort();});},30000);
  try{
@@ -61,15 +61,16 @@ async function runJob(job){
  }
  await progress.phase('research');
  const thread=newResearchThread({model:job.model,workingDirectory:work,reports:reportAccess});
- console.log(logTime()+' Research started; authentication=antigravity; provider=antigravity');
+ console.log(logTime()+' Research started; authentication=claude-code; provider=claude-code');
  const signal=AbortSignal.any([active.signal,jobAbort.signal,AbortSignal.timeout(24*60*1000)]);
  const prompt=researchPrompt(job.snapshot);console.log(logTime()+' '+JSON.stringify({event:'research_context',characters:prompt.length,fullPdfContext:false}));
  const turn=await runResearchTurn(thread,prompt,{outputSchema:researchOutputSchema(job.snapshot),signal},{allowReports:!!reportAccess,log:event=>{console.log(logTime()+' '+JSON.stringify(event));progress.activity({...event,...(event.documentReads!==undefined?{documentReads:preparationReads+event.documentReads}:{})})}});
- if(job.snapshot.fundamentalScope?.length&&!turn.webSearches)throw Error('No public-source research was performed; a numerical snapshot cannot approve an investment.');
- const raw=JSON.parse(turn.finalResponse);if(raw.document_summaries?.length){await progress.phase('summaries');const accepted=await call({operation:'document_summaries',leaseToken:job.leaseToken,summaries:raw.document_summaries});job.snapshot=accepted.snapshot;console.log(logTime()+' '+JSON.stringify({event:'report_summaries_validated',checks:accepted.checks}));}await progress.phase('verifying');const sourceReviews=(raw.fundamental_reviews||[]).map(r=>({...r,sources:(r.sources||[]).filter(s=>/^https:/.test(s.url))}));const sourceChecks=await checkResearchSources(sourceReviews,job.snapshot.fundamentalProfiles||{},{allowed:primarySource,log:event=>console.log(logTime()+' '+JSON.stringify(event))});
- const result=validateRecommendations(raw,job.snapshot,sourceChecks);
+ if(job.snapshot.fundamentalScope?.length&&!turn.publicLookups)throw Error('No successful public-source lookup was recorded. Uploaded reports and saved data alone cannot complete this review.');
+ const raw=JSON.parse(turn.finalResponse);if(raw.document_summaries?.length){await progress.phase('summaries');const accepted=await call({operation:'document_summaries',leaseToken:job.leaseToken,summaries:raw.document_summaries});job.snapshot=accepted.snapshot;console.log(logTime()+' '+JSON.stringify({event:'report_summaries_validated',checks:accepted.checks}));}await progress.phase('verifying');const sourceReviews=(raw.fundamental_reviews||[]).map(r=>({...r,sources:(r.sources||[]).filter(s=>/^https:/.test(s.url))}));const sourceChecks=await checkResearchSources(sourceReviews,job.snapshot.fundamentalProfiles||{},{allowed:researchSourceAllowed,log:event=>console.log(logTime()+' '+JSON.stringify(event))});
+ // The server validates the original structured response once. Normalising it here
+ // would replace rejected forecasts with null and erase the reason on revalidation.
  await progress.phase('publishing');
- const payload={operation:'complete',leaseToken:job.leaseToken,result,sourceChecks,usage:turn.usage,threadId:thread.id};let lastError;
+ const payload={operation:'complete',leaseToken:job.leaseToken,result:raw,sourceChecks,usage:turn.usage,threadId:thread.id,model:thread.modelUsed};let lastError;
  for(let attempt=0;attempt<4&&!shutdown;attempt++){try{const saved=await call(payload);console.log(logTime()+` Published ${saved.positions} recommendations; snapshot=${saved.asOf}; API fallback=disabled`);return;}catch(e){lastError=e;await sleep((attempt+1)*5000);}}
  throw lastError||Error('Runner stopped before publishing');
  }catch(e){const error=shutdown?'Runner stopped; no API fallback was used.':e.name==='TimeoutError'||e.name==='AbortError'?'Company research exceeded its time limit; no investment approval was published. Retry the company on demand.':safeError(e);console.error(logTime()+' '+error);try{await call({operation:'fail',leaseToken:job.leaseToken,error});}catch{}if(once)process.exitCode=1;}

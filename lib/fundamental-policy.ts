@@ -1,4 +1,4 @@
-import {financialAssumptionIssues} from './financial-assumptions';
+import {financialAssumptionReview} from './financial-assumptions';
 import {businessModel} from './business-model';
 import {buyCeiling} from './buy-ceiling';
 import {returnPotential} from './return-potential';
@@ -89,11 +89,16 @@ export function fundamentalCheck(discovery:any,ticker:string,price?:number|null,
  const eventWarnings=classified?.warnings||[];
  const total=warnings.length+(finite(company?.warningCount)?company.warningCount:0)+warningWeight(eventWarnings);
  // Cross-source data notes are shown but do not count toward the warning total (definitions legitimately differ).
- const allWarnings=[...warnings,...eventWarnings.filter(w=>w.weight).map(w=>`${w.label}: ${w.detail}`),...researchNotes,...notes,...(r.financialAssumptionWarnings||[])];
+ // The numerical bridge is evaluated live so rule changes apply to stored reviews; its cross-checks are shown as warnings.
+ const bridge=purpose==='purchase'?financialAssumptionReview(r,financial):null;
+ const allWarnings=[...warnings,...eventWarnings.filter(w=>w.weight).map(w=>`${w.label}: ${w.detail}`),...researchNotes,...notes,...(r.financialAssumptionWarnings||[]).filter((w:string)=>!bridge?.warnings.includes(w)),...(bridge?.warnings||[])];
  if(purpose==='purchase')gates.push({id:'expectedReturn',label:`Five-year total return ≥${Math.round(potential.hurdle*100)}%`,stage:'research',status:!potential.known||!Number.isFinite(price)||price!<=0?'unknown':potential.passes?'pass':'fail',detail:potential.reason});
  // The numerical earnings/dividend/valuation bridge gates buying only; holding and sale decisions use the business case.
- const assumptionIssues=purpose==='purchase'?financialAssumptionIssues(r,financial):[];
+ const assumptionIssues=bridge?.blockers||[];
  if(assumptionIssues.length)return {clear:false,status:'financial-reconciliation',reason:assumptionIssues[0],blockers:assumptionIssues,warnings:allWarnings,warningCount:total,gates,valuation,returnPotential:potential,review:r};
+ // Without a usable forecast, a price already above the research/code ceiling is a valuation wait, not missing evidence.
+ const baseCeiling=buyCeiling(maxEntry,company?.intrinsic).ceiling;
+ if(purpose==='purchase'&&!potential.known&&Number.isFinite(price)&&finite(baseCeiling)&&price!>baseCeiling){gates.push({id:'marginOfSafety',label:'Margin of safety',stage:'research',status:'fail',detail:`Buy ceiling ${baseCeiling} ${valuation.currency||''}: lower of the researched entry (${maxEntry})${codeBinding?` and code valuation (${codeValue})`:''}.`});return {clear:false,status:'valuation',reason:`The price ${price} is above the buy ceiling of ${baseCeiling} ${valuation.currency||''} (lower of the researched entry ${maxEntry}${codeBinding?` and code valuation ${codeValue}`:''}). Wait for a margin of safety; the five-year return forecast matters only once the price is near that ceiling.`,warnings:allWarnings,warningCount:total,gates,valuation,returnPotential:potential,review:r};}
  if(purpose==='purchase'&&potential.needsReconciliation)return {clear:false,status:'return-reconciliation',reason:potential.reason,warnings:allWarnings,warningCount:total,gates,valuation,returnPotential:potential,review:r};
  if(purpose==='purchase'&&(!potential.known||!Number.isFinite(price)||price!<=0))return {clear:false,status:'return-pending',reason:potential.reason,warnings:allWarnings,warningCount:total,gates,valuation,returnPotential:potential,review:r};
  // A bear case below cost is a margin-of-safety failure: the business clears the hurdle but the price is too high to protect the downside.

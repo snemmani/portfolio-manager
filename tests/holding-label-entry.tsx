@@ -9,5 +9,5 @@ export function renderCases(){
  const names=['MISSING.NS','EVIDENCE.NS','VALUE.NS','WAIT.NS'],holdings=names.map(company),reviews:any={};
  for(const ticker of names.slice(1)){const r:any=storedFundamental(ticker,'INR',150);r.policyVersion='materiality-v3';r.blockingReasons=ticker==='EVIDENCE.NS'?['Annual-report evidence is missing.']:ticker==='VALUE.NS'?['A supported valuation and maximum entry price are missing.']:[];if(r.blockingReasons.length)r.decision='incomplete';reviews[ticker]=r;}
  const snapshot=withHoldingSteps({holdings,portfolios:[{name:'Test',complete:true}]},{fundamentalPolicy:'investor-v1',fundamentalReviews:reviews,events:{},annualDocumentsAvailable:true});
- return {grid:renderToStaticMarkup(<HoldingsGrid holdings={snapshot.holdings} onSelect={()=>{}}/>),drawer:renderToStaticMarkup(<HoldingDrawer selected={snapshot.holdings[3]} setSelected={()=>{}} showExecution={()=>{}}/>)};
+ return {grid:renderToStaticMarkup(<HoldingsGrid holdings={snapshot.holdings} onSelect={()=>{}}/>),drawer:renderToStaticMarkup(<HoldingDrawer policy={snapshot.decisionPolicy} selected={snapshot.holdings[3]} setSelected={()=>{}} showExecution={()=>{}}/>)};
 }

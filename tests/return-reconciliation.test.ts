@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {returnPotential,codeFutureValue,RETURN_POLICY} from '../lib/return-potential';
 import {fundamentalCheck,shortlistCheck,FUNDAMENTAL_POLICY} from '../lib/fundamental-policy';
-import {validateFundamentals} from '../lib/fundamental-contract';
+import {validateFundamentals,primarySource,researchSourceAllowed} from '../lib/fundamental-contract';
 import {businessModel} from '../lib/business-model';
 import {withFinancialAssumptions,fundamentalFixture,storedFundamental,bindReturnBasis} from './fundamental-fixture.mjs';
 import {planDiscovery} from '../lib/discovery';
@@ -19,12 +19,13 @@ const policy:any={rulesBased:true,fundamentalPolicy:FUNDAMENTAL_POLICY,asOf:new 
 const tech:any={currency:'INR',price:341.15,quoteTime:Date.now()/1000-10,lastBarTime:Date.now()/1000-300,sessionStart:Date.now()/1000-3600,sessionEnd:Date.now()/1000+3600,atr14:2,trend:'rising',rsi14:50,sma20:340,sma50:338,sma200:330,vwap:340,levels:{pivot:340,s1:338,s2:337,low20:335,sessionLow:338,r1:350,r2:360,high20:365,sessionHigh:350},sessionOpen:true,fresh:true,sufficient:true,largeGap:false,reasons:[]};
 const context:any={snap:{holdings:[h],portfolios:[p],totals:{value:p.value},buyGates:{}},rulesBased:true,report:null,live:{discovery:policy,ideas:[]}};
 for(const price of [1,100,281.1,341.15,402.6,800]){
- const result=fundamentalCheck(policy,ticker,price);assert.equal(result.status,'return-reconciliation');assert(!result.clear&&!result.returnPotential?.known);assert.equal(result.valuation?.ceiling,null);
+ // No forecast: the code/research gap alone is not a reconciliation failure. A forecast is pending, or the price waits above the ceiling.
+ const result=fundamentalCheck(policy,ticker,price);assert.equal(result.status,price>402.6?'valuation':'return-pending');assert(!/differ\. A dated/.test(result.reason),'The method gap is not presented as the blocker');assert(!result.clear&&!result.returnPotential?.known);assert.equal(result.valuation?.ceiling,null);
  assert(!shortlistCheck(policy,{...c,price}).qualified,'A cheaper price cannot clear unreconciled assumptions');
 }
 assert(Math.abs(returnPotential(c.price,bank,r,'INR').diagnostics[1].cagr!-.2557229121674969)<1e-9,'The old 25.6% result survives only as a clearly unreviewed diagnostic');
-assert.equal(holdingStep(h,policy).state,'return-reconciliation');assert.equal(ruleIdeas([p],policy)[0].decision,'watch');assert.equal(planDiscovery(p,[h],1000,'India',policy,[]).allocations.length,0);
-let ex=executionFromContext(context,tech,{ticker,portfolio:p.name});assert(!ex.plan.authorized&&!ex.plan.canDraft);assert.match(ex.plan.decisionReason,/reconciliation/);assert.equal(ex.returnPotential.entryPrice,ex.plan.limit,'Displayed CAGR uses the same entry as the final limit check');
+assert.equal(holdingStep(h,policy).state,'return-pending');assert.equal(ruleIdeas([p],policy)[0].decision,'watch');assert.equal(planDiscovery(p,[h],1000,'India',policy,[]).allocations.length,0);
+let ex=executionFromContext(context,tech,{ticker,portfolio:p.name});assert(!ex.plan.authorized&&!ex.plan.canDraft);assert.match(ex.plan.decisionReason,/no five-year forecast/);assert.equal(ex.returnPotential.entryPrice,ex.plan.limit,'Displayed CAGR uses the same entry as the final limit check');
 const merged=mergeRecommendations([h],[{portfolio:p.name,ticker,action:'buy',reasons:['Saved optimistic report']}],{...policy,rulesBased:false});assert.equal(merged[0].action,'Review','A saved AI buy cannot contradict the current return gate');
 assert(fundamentalCheck(policy,ticker,undefined,undefined,Date.now(),'business').clear,'An unresolved purchase forecast is not a selling/outlook blocker');
 // Use the real normaliser, not a self-certified reconciliation flag.
@@ -32,6 +33,28 @@ const raw:any=fundamentalFixture(ticker);raw.valuation={...raw.valuation,currenc
 raw.valuation.returnProjection.epsNow=402.6*.1951;raw.valuation.returnProjection.year5Eps=raw.valuation.returnProjection.epsNow*1.05**5;raw.valuation.returnProjection.exitPe=raw.valuation.returnProjection.year5Value/raw.valuation.returnProjection.year5Eps;withFinancialAssumptions(raw,bank);
 const snap:any={fundamentalPolicy:FUNDAMENTAL_POLICY,fundamentalScope:[{ticker,currency:'INR',businessModel:model,intrinsic:bank,statementPeriod:raw.statementPeriod}],fundamentalProfiles:{[ticker]:{website:'https://issuer.example'}}},checks=raw.sources.map((s:any)=>({ticker,url:s.url,reachable:true}));
 let valid=validateFundamentals([raw],snap,checks)[0],at=Date.parse(valid.researchedAt);assert(valid.valuation.returnProjection);
+for(const url of ['https://www.wisesheets.io/pe-ratio/ICICIBANK.BO','https://companiesmarketcap.com/inr/mahindra-mahindra/pe-ratio/']){
+ const caseWithHistory=structuredClone(raw);
+ caseWithHistory.sources.push({id:'history',url,title:'Market-data P/E history',publishedAt:'',financialPeriod:'',kind:'filing'});
+ caseWithHistory.financialAssumptions.multipleEvidence.sourceIds=['history'];
+ caseWithHistory.valuation.returnProjection.sourceIds=['annual','history'];
+ assert(researchSourceAllowed(url,snap.fundamentalProfiles[ticker]));
+ assert(!primarySource(url,snap.fundamentalProfiles[ticker]));
+ const reachable=[...checks,{ticker,url,reachable:true}],accepted=validateFundamentals([caseWithHistory],snap,reachable)[0];
+ assert.equal(accepted.returnForecastStatus,'accepted');
+ assert(returnPotential(341.15,bank,accepted,'INR',Date.parse(accepted.researchedAt)).known,'Validated multiple evidence survives the live return check');
+ const rejected=validateFundamentals([caseWithHistory],snap,checks)[0];
+ assert.equal(rejected.returnForecastStatus,'rejected');assert.match(rejected.returnWarnings.join(' '),/historical P\/E/);
+ caseWithHistory.valuation.returnProjection.sourceIds=['history'];
+ assert.equal(validateFundamentals([caseWithHistory],snap,reachable)[0].valuation.returnProjection,null,'Secondary multiples cannot replace primary forecast evidence');
+ caseWithHistory.valuation.returnProjection.sourceIds=['annual','history'];
+ caseWithHistory.financialAssumptions.evidence.sourceIds=['history'];
+ const unbackedEps=validateFundamentals([caseWithHistory],snap,reachable)[0];
+ assert.equal(unbackedEps.returnForecastStatus,'rejected');assert.match(unbackedEps.financialAssumptionBlockers.join(' '),/primary-source/);
+}
+for(const url of ['https://companiesmarketcap.com.example/mahindra-mahindra/pe-ratio/','https://companiesmarketcap.com/mahindra-mahindra/revenue/','https://www.wisesheets.io/pe-ratio/ICICIBANK.BO?target=external','https://127.0.0.1/pe-ratio/ICICIBANK.BO'])assert(!researchSourceAllowed(url,null));
+const omitted=structuredClone(raw);omitted.valuation.returnProjection=null;omitted.valuation.returnProjectionGap='Cannot verify a dated historical P/E series.';
+const auditedOmission=validateFundamentals([omitted],snap,checks)[0];assert.equal(auditedOmission.returnForecastStatus,'omitted');assert.deepEqual(auditedOmission.returnWarnings,[]);assert.match(returnPotential(100,bank,auditedOmission,'INR').reason,/Cannot verify a dated historical P\/E series/);
 const twice=validateFundamentals([valid],snap,checks)[0];assert(twice.valuation.returnProjection,'Runner-normalised forecasts must survive the server publication pass');assert.equal(twice.valuation.returnProjection.year5Value,valid.valuation.returnProjection.year5Value);assert.deepEqual(twice.valuation.returnProjection.valuationBasis,valid.valuation.returnProjection.valuationBasis);assert.equal(twice.returnWarnings.length,0);
 const forged=structuredClone(valid);forged.valuation.returnProjection.baseValueNow=444;assert.equal(validateFundamentals([forged],snap,checks)[0].valuation.returnProjection,null,'Server rechecks anchors even when incoming metadata claims validation');
 const reconciled={...policy,fundamentalReviews:{[ticker]:valid}};let result=fundamentalCheck(reconciled,ticker,341.15,undefined,at);assert.equal(result.status,'return');assert(Math.abs(result.returnPotential!.scenarios[1].cagr!-.1063205236788054)<1e-10);assert.equal(result.valuation?.ceiling,281.1);assert(result.returnPotential!.scenarios[1].basis?.includes('research'));

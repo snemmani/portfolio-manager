@@ -24,6 +24,10 @@ export function projectionInputsValid(p:any){
 }
 /** Highest exit P/E the five-year target may use: the stated multiple, no higher than today's or the historical median. */
 export function allowedExitPe(p:any){return Math.min(p.exitPe,Math.max(positive(p.peAtReview)?p.peAtReview:0,p.historicalMedianPe),RETURN_POLICY.maxExitPe);}
+/** Historical multiples can supplement, but never replace, verified primary forecast evidence. */
+export function forecastEvidenceBacked(ids:any,primary:(id:string)=>boolean,multiple:(id:string)=>boolean){
+ return Array.isArray(ids)&&ids.length>0&&ids.length<=20&&ids.every(id=>typeof id==='string'&&(primary(id)||multiple(id)))&&ids.some(primary);
+}
 export function formatPriceCagr(value:any,hurdle:number=RETURN_POLICY.defaultHurdle){
  if(!finite(value))return 'Pending';
  const pct=value*100,h=hurdle*100;
@@ -58,7 +62,8 @@ export function codeFutureValue(intrinsic:any,years:3|5):number|null{
 }
 export function returnPotential(price:any,intrinsic:any,review?:any,currency?:string,now=Date.now()){
  const projection=review?.valuation?.returnProjection,asOf=Date.parse(projection?.asOf),age=now-asOf;
- const refs=projection?.sourceIds,backed=Array.isArray(refs)&&refs.length>0&&refs.every((id:any)=>typeof id==='string'&&review?.sources?.some((s:any)=>s.id===id&&s.reachable&&(s.primary||s.uploaded&&s.identityMatched)));
+ const refs=projection?.sourceIds,possibleSources=review?.sources||[],multipleIds=review?.financialAssumptions?.multipleEvidence?.sourceIds;
+ const backed=forecastEvidenceBacked(refs,id=>possibleSources.some((s:any)=>s.id===id&&s.reachable&&(s.primary||s.uploaded&&s.identityMatched)),id=>Array.isArray(multipleIds)&&multipleIds.includes(id)&&possibleSources.some((s:any)=>s.id===id&&s.reachable&&s.historicalMultiple===true));
  const sameMoney=(a:any,b:any)=>positive(a)&&positive(b)&&Math.abs(a-b)<=.010000001;
  const anchor=projection?.valuationBasis;
  const anchorsMatch=!!anchor&&anchor.currency===currency&&sameMoney(anchor.baseValue,review?.valuation?.baseValue)&&sameMoney(anchor.maxEntry,review?.valuation?.maxEntry)&&anchor.codeModelKey===codeModelKey(intrinsic);
@@ -85,7 +90,9 @@ export function returnPotential(price:any,intrinsic:any,review?:any,currency?:st
  const codeValue=positive(intrinsic?.value)&&intrinsic.binding!==false&&modelCurrency?intrinsic.value:null;
  const valuationConflict=codeValue!==null&&positive(review?.valuation?.baseValue)&&!sameMoney(codeValue,review.valuation.baseValue);
  const legacyForecast=!!projection&&projection.version!==RETURN_POLICY.version;
- const needsReconciliation=!!review&&!researched&&(valuationConflict||!!projection||review.returnWarnings?.length>0||!modelCurrency);
+ // The code value and researched base value are different methods and normally differ; that alone is never a
+ // reconciliation failure. Reconciliation is needed only when a forecast exists but fails its checks.
+ const needsReconciliation=!!review&&!researched&&(!!projection||review.returnWarnings?.length>0||!modelCurrency);
  const annualised=(multiple:number,years:number)=>Math.expm1(Math.log(multiple)/years);
  const scenarios=([3,5] as const).map(years=>{
   // Research targets retain their original exit date; time does not restart on refresh.
@@ -116,8 +123,8 @@ export function returnPotential(price:any,intrinsic:any,review?:any,currency?:st
  const capNote=peCapped?` The target is capped at ${round1(allowedExitPe(projection))}× year-5 earnings: exit P/E cannot exceed the higher of today's and historical median P/E.`:'';
  const reason=codeUnsupported?'The binding code valuation cannot be rolled forward with its current inputs, so the five-year forecast cannot be cross-checked. Buying waits for new financial statements.'
   :!known?legacyForecast?`The forecast predates the ${RETURN_POLICY.version} policy, which needs explicit EPS, exit and historical P/E, dividends and a five-year bear case. Scheduled research will refresh it; buying waits until then.`
-   :needsReconciliation?`Return assumptions need reconciliation. ${valuationConflict?`Code value ${codeValue} and researched base value ${review.valuation.baseValue} ${currency||''} differ. `:''}A dated, source-backed base-case forecast with a bear case must reconcile the current valuation and code inputs before buying.`
-   :'A dated, source-backed five-year base-case forecast with a bear case is required before buying. Code estimates alone cannot qualify a purchase.'
+   :needsReconciliation?`Return assumptions need reconciliation: ${review.returnWarnings?.[0]||(!modelCurrency?'the code model and the stock trade in different currencies.':'the forecast no longer matches the current valuation or code-model inputs it was written against.')}${valuationConflict?` (The code value ${codeValue} and researched base value ${review.valuation.baseValue} ${currency||''} use different methods and may differ; the forecast must record both and explain the gap.)`:''}`
+   :`The review has no five-year forecast yet${positive(review?.valuation?.baseValue)&&positive(review?.valuation?.maxEntry)?` (researched value ${review.valuation.baseValue}, maximum entry ${review.valuation.maxEntry} ${currency||''})`:''}.${review?.valuation?.returnProjectionGap?` ${review.valuation.returnProjectionGap}`:''} Buying needs a dated, source-backed base case with a bear case; code estimates alone cannot qualify a purchase.`
   :!positive(price)?'A valid entry price is required to calculate the projected return.'
   :!passesHurdle?`Modelled five-year total return is ${pct} a year (${parts}), below the required ${hurdlePct}. A lower entry price is needed.${capNote}`
   :!bearProtected?`The five-year bear case returns ${bearPct} a year, below the ${round1(floor*100)}% floor: the downside is not protected at this price. A lower entry price is needed.`

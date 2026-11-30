@@ -1,5 +1,8 @@
 import {fundamentalCheck} from './fundamental-policy';
 import {classifyEventIssues,THRESHOLDS} from './jarvis-gates';
+import {screenEvidence} from './screen-evidence';
+import {purchaseLimit} from './buy-ceiling';
+import {isStale} from './engine';
 function routineResultsCovered(event:any,review:any,now:number){
  if(!review||review.decision!=='supported'||review.eventFingerprint!==event.fingerprint||!event.fingerprint||!Number.isFinite(Date.parse(review.expiresAt))||Date.parse(review.expiresAt)<=now||!Number.isFinite(Date.parse(review.researchedAt))||Date.parse(review.researchedAt)>now+60000)return false;
  const titles=(event.issues||[]).map((s:string)=>s.startsWith('Possible material news: ')?s.slice(24):'');
@@ -34,14 +37,17 @@ export function eventSafetyFor(discovery:any,ticker:string,now=Date.now()){
  const investment=fundamentalCheck(discovery,ticker,undefined,undefined,now,'business');
  return eventSafety(discovery?.events?.[ticker],discovery?.eventAcks?.[ticker],now,investment.clear?investment.review:null);
 }
-export function ruleIdeas(portfolios:any[],discovery:any){
+export function ruleIdeas(portfolios:any[],discovery:any,now=Date.now()){
  return portfolios.flatMap(p=>(discovery.candidates||[]).map((c:any)=>{
- const event=eventSafetyFor(discovery,c.ticker);
- const fresh=Number.isFinite(Date.parse(c.ruleAsOf||discovery.asOf))&&Date.now()-Date.parse(c.ruleAsOf||discovery.asOf)<=6*3600000;
+ const event=eventSafetyFor(discovery,c.ticker,now);
+ const fresh=screenEvidence(c,discovery,now).fresh;
  const gate=discovery.buyGates?.[JSON.stringify([p.name,c.ticker])];
- const investment=fundamentalCheck(discovery,c.ticker,c.price,c.metrics?.statementDate);
- const enter=investment.clear&&(!gate||gate.allowed)&&c.status==='eligible'&&fresh&&p.complete&&p.cash>0&&event.clear;
- const reasons=!investment.clear?investment.reason:gate&&!gate.allowed?gate.reasons.join(' '):c.status!=='eligible'?c.gateReasons?.join(' '):!fresh?'The financial screen needs refreshing.':!p.complete?'Portfolio prices are incomplete.':p.cash<=0?'No cash is available.':event.reason;
+ const investment=fundamentalCheck(discovery,c.ticker,c.price,c.metrics?.statementDate,now);
+ const limit=purchaseLimit(investment,c,gate);
+ const quoteFresh=c.status==='eligible'&&!c.stale&&!isStale(c.quoteTime,now,c.currency);
+ const withinLimit=limit!==null&&c.price<=limit.price;
+ const enter=investment.clear&&withinLimit&&quoteFresh&&(!gate||gate.allowed)&&c.status==='eligible'&&fresh&&p.complete&&p.cash>0&&event.clear;
+ const reasons=!investment.clear?investment.reason:gate&&!gate.allowed?gate.reasons.join(' '):c.status!=='eligible'?c.gateReasons?.join(' '):!fresh?'The financial screen needs refreshing.':!quoteFresh?'A fresh quote is required.':!withinLimit?'The price is above the current purchase limit.':!p.complete?'Portfolio prices are incomplete.':p.cash<=0?'No cash is available.':event.reason;
  return {portfolio:p.name,ticker:c.ticker,market:c.market,category:c.category,source:'rules',decision:enter?'enter':c.status==='rejected'?'reject':'watch',conviction:'low',targetWeightPct:Math.min(5,investment.positionCapPct||5),warnings:investment.warnings||[],thesis:enter&&investment.review?investment.review.thesis:enter?'The financial screening rules pass. Cash and exposure limits determine whether a position can be sized.':reasons||'Screening checks are incomplete.',driver:`Revenue growth ${Number.isFinite(c.metrics?.revenue_growth_yoy)?c.metrics.revenue_growth_yoy.toFixed(2)+'%':'unavailable'}; earnings growth ${Number.isFinite(c.metrics?.earnings_growth_yoy)?c.metrics.earnings_growth_yoy.toFixed(2)+'%':'unavailable'}.`,risk:!investment.clear?investment.reason:event.clear?'News monitoring is limited to the available feed. Business quality and future returns are not guaranteed.':event.reason,portfolioFit:`A new entry is capped at ${Math.min(5,investment.positionCapPct||5)}% of this portfolio${investment.warnings?.length?' because the investment case has warnings':''}.`,eventStatus:event.status,fundamentalStatus:investment.status};
  }));
 }

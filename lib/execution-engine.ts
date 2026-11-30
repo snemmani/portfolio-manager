@@ -5,6 +5,8 @@ import {eventSafetyFor} from './event-policy';
 import {recheckCandidate} from './discovery-review';
 import {pricePlan} from './technicals';
 import {planDiscovery} from './discovery';
+import {screenEvidence} from './screen-evidence';
+import {purchaseLimit} from './buy-ceiling';
 const result=(data:any,httpStatus=200)=>httpStatus===200?data:{...data,httpStatus};
 export function executionFromContext(context:any,technical:any,{ticker,portfolio,intent='recommended',budget}:any){
  const now=Date.now(),sessionKnown=Number.isFinite(technical.sessionStart)&&Number.isFinite(technical.sessionEnd);
@@ -27,13 +29,21 @@ export function executionFromContext(context:any,technical:any,{ticker,portfolio
  else if(h.action==='Trim'){side='sell';authorized=!h.invalid&&p?.complete;const rate=h.fx;const currentValue=rate&&technical.price?h.shares*technical.price*rate:null;const total=currentValue!==null?p.value+(currentValue-(h.value||0)):null;const excess=total!==null&&currentValue!==null?Math.max(0,currentValue-total*.15):0;const unit=technical.price&&rate?technical.price*rate:null;const raw=unit?excess/unit:0;quantity=Math.min(h.shares,h.currency==='INR'?Math.ceil(raw):Math.ceil(raw*10000)/10000);reason='Verified concentration trim toward the 15% position cap.';}
  else if(['Profit review','Trim review','Exit review'].includes(h.action)){side='sell';const policy=snap.tradePolicy||DEFAULT_TRADE_POLICY,stagePct=h.action==='Profit review'&&technical.extension?.trimPct?Math.min(policy.trimPct,technical.extension.trimPct):policy.trimPct;quantity=partialQuantity(h,{...policy,trimPct:stagePct});reason='Review scenario only; a sale requires a supported justification.';}
  else if(h.action==='Add candidate'){side='buy';authorized=rulesBased?eventSafetyFor(discovery,ticker).clear:!!researchFresh&&recs.some((r:any)=>r.portfolio===portfolio&&r.ticker===ticker&&['buy','add'].includes(r.action));reason=rulesBased?authorized?'Financial and portfolio rules pass; the event check is current. The company investment case must also pass.':eventSafetyFor(discovery,ticker).reason:authorized?'Existing holding passes the purchase screen and the company investment review.':'Purchase screen is conditional; the company review does not support buying more.';}
- }else if(c){side=c.status==='rejected'?'none':'buy';authorized=rulesBased?c.status==='eligible'&&!!p?.complete&&Date.now()-Date.parse(c.ruleAsOf||discovery.asOf)<=6*3600000&&eventSafetyFor(discovery,ticker).clear:!!researchFresh&&c.status==='eligible'&&idea?.decision==='enter'&&!!p?.complete;reason=rulesBased?authorized?'Financial screening and event checks pass. The entry is capped at 5% and still needs a valid technical setup.':c.status!=='eligible'?(c.gateReasons?.join(' ')||'The financial screening checks have not passed.'):Date.now()-Date.parse(c.ruleAsOf||discovery.asOf)>6*3600000?'The financial screen needs refreshing.':eventSafetyFor(discovery,ticker).reason:authorized?'Screen and the company investment review support a conditional new entry.':'Watch/review candidate: technical levels are conditional only.';}
+ }else if(c){const screenCurrent=screenEvidence(c,discovery,now).fresh;side=c.status==='rejected'?'none':'buy';authorized=rulesBased?c.status==='eligible'&&!!p?.complete&&screenCurrent&&eventSafetyFor(discovery,ticker).clear:!!researchFresh&&c.status==='eligible'&&idea?.decision==='enter'&&!!p?.complete;reason=rulesBased?authorized?'Financial screening and event checks pass. The entry is capped at 5% and still needs a valid technical setup.':c.status!=='eligible'?(c.gateReasons?.join(' ')||'The financial screening checks have not passed.'):!screenCurrent?'The financial screen needs refreshing.':eventSafetyFor(discovery,ticker).reason:authorized?'Screen and the company investment review support a conditional new entry.':'Watch/review candidate: technical levels are conditional only.';}
  const investment=fundamentalCheck(discovery,ticker,side==='sell'?undefined:technical.price,h?.fundamentals?.date||c?.metrics?.statementDate,now,side==='sell'?'business':'purchase');
+ const gate=snap.buyGates?.[JSON.stringify([portfolio,ticker])]??h?.buyGate;
+ const buyLimit=purchaseLimit(investment,h?null:c,gate);
  let purchaseReturn=investment.returnPotential;
  if(side==='buy'&&investment.clear&&investment.warnings?.length)reason=`Core checks pass with warnings. Position size is capped at ${investment.positionCapPct}% while these risks remain.`;
  if(side==='buy'&&!investment.clear){authorized=false;reason=investment.reason;}
  if(side==='buy'&&snap.portfolios.some((p:any)=>!p.complete)){authorized=false;reason='Household prices or records are incomplete; exposure cannot be verified.';}
- if(side==='buy'){const gate=snap.buyGates?.[JSON.stringify([portfolio,ticker])];if(gate&&!gate.allowed){authorized=false;reason=gate.reasons.join(' ');}else if(gate?.active&&gate.target&&technical.price>gate.target){authorized=false;reason='The refreshed price is above the re-entry price condition.';}}
+ if(side==='buy'){
+  if(gate&&!gate.allowed){authorized=false;reason=gate.reasons.join(' ');}
+  else if(investment.clear&&(!buyLimit||technical.price>buyLimit.price)){
+   authorized=false;
+   reason=buyLimit?`Wait for a price at or below ${buyLimit.price.toFixed(2)} ${expected}.`:'A usable maximum buy price is unavailable.';
+  }
+ }
  let assessment=h&&side==='sell'?saleAssessment(h,p,technical,snap.tradePolicy||DEFAULT_TRADE_POLICY,intent,quantity):null;
  if(assessment?.kind==='profit'){
   const event=eventSafetyFor(discovery,ticker);
@@ -43,6 +53,11 @@ export function executionFromContext(context:any,technical:any,{ticker,portfolio
  }
  if(context.expiresAt&&Date.parse(context.expiresAt)<now){authorized=false;reason='Review snapshot expired; refresh before acting.';}
  const plan=pricePlan(technical,{side,authorized,locked:h?.nonDiscretionary,manualExit:intent==='exit',kind:h?.action==='Profit review'?'profit':h?.action==='Trim'?'concentration':undefined});
+ if(side==='buy'&&plan.limit!==null&&buyLimit&&plan.limit>buyLimit.price){
+  authorized=false;plan.authorized=false;plan.canDraft=false;plan.limit=null;plan.zone=null;
+  plan.status='Wait for a price within the buy limit';
+  plan.reasons.push(`The technical entry is above the maximum buy price of ${buyLimit.price.toFixed(2)} ${expected}.`);
+ }
  if(side==='buy'&&plan.limit!==null){const valuation=fundamentalCheck(discovery,ticker,plan.limit,h?.fundamentals?.date||c?.metrics?.statementDate,now);purchaseReturn=valuation.returnPotential;if(!valuation.clear){authorized=false;plan.authorized=false;plan.canDraft=false;plan.status='Buying paused — fundamental review or valuation';reason=valuation.reason;plan.reasons.push(reason);}}
  if(side==='buy'&&authorized&&p){
  const sizing=live||{discovery,ideas:JSON.parse(report?.new_stock_ideas_json||'[]')};
@@ -62,5 +77,5 @@ export function executionFromContext(context:any,technical:any,{ticker,portfolio
  if(assessment&&!assessment.justified&&assessment.kind!=='locked'){plan.canDraft=false;plan.status='Review needed — no sale proposed';}
  if(assessment&&investment.review)assessment.outlook=investment.clear?investment.review.summary:investment.reason;
  const saleDetails=assessment?{...assessment,illustrative:assessment.illustrative||!plan.canDraft,financialEvidence:h?.fundamentals||null,researchContext:{asOf:report?.as_of||null,fresh:!!researchFresh,review:recs.find((r:any)=>r.portfolio===portfolio&&r.ticker===ticker)||null}}:null;
- return result({fundamentalReview:investment.review,returnPotential:purchaseReturn,saleAssessment:saleDetails,tradePolicy:snap.tradePolicy,ticker,portfolio:portfolio||null,intent,technical,plan:{...plan,quantity,decisionReason:reason},researchAsOf:report?.as_of||null,refreshSeconds:60,limitations:['Quotes and 5-minute bars may be delayed. Confirm the broker quote, tick size, spread and session before submitting.','Levels are rule-based reference prices, not predictions. A limit order may not fill; a stop reference is not a guaranteed execution price.'],sources:[{title:'Yahoo Finance price history',url:technical.sourceUrl},{title:'RSI methodology',url:'https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/RSI'},{title:'ATR methodology',url:'https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/atr'}]});
+ return result({fundamentalReview:investment.review,returnPotential:purchaseReturn,saleAssessment:saleDetails,tradePolicy:snap.tradePolicy,ticker,portfolio:portfolio||null,intent,technical,plan:{...plan,quantity,buyLimit:side==='buy'?buyLimit:null,decisionReason:reason},researchAsOf:report?.as_of||null,refreshSeconds:60,limitations:['Quotes and 5-minute bars may be delayed. Confirm the broker quote, tick size, spread and session before submitting.','Levels are rule-based reference prices, not predictions. A limit order may not fill; a stop reference is not a guaranteed execution price.'],sources:[{title:'Yahoo Finance price history',url:technical.sourceUrl},{title:'RSI methodology',url:'https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/RSI'},{title:'ATR methodology',url:'https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/atr'}]});
 }

@@ -24,7 +24,7 @@ try{
  for(let i=0;i<100&&service.library.reports.get(meta.id).status==='processing';i++)await new Promise(r=>setTimeout(r,25));
  const list=await(await annualReportsHandler(new Request('https://test.site/api/annual-reports'),env)).json();assert.equal(list.reports[0].status,'ready');
  const downloaded=await annualReportsHandler(new Request('https://test.site/api/annual-reports/'+meta.id+'/download'),env);assert.equal(downloaded.headers.get('content-type'),'application/pdf');assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),reportPdf());
- const queue=async()=>{const response=await analysisHandler(browser('/api/analysis',{ticker:'EXAMPLE.NS'}),env);assert.equal(response.status,200);return (await(await runnerHandler(req('poll',{auth:'antigravity'}),env)).json()).job;};
+ const queue=async()=>{const response=await analysisHandler(browser('/api/analysis',{ticker:'EXAMPLE.NS'}),env);assert.equal(response.status,200);return (await(await runnerHandler(req('poll',{auth:'claude-code'}),env)).json()).job;};
  let job=await queue();assert.equal(job.snapshot.annualDocumentManifest.length,1);assert.equal(researchOutputSchema(job.snapshot).properties.document_summaries.maxItems,1);
  const leaseToken=job.leaseToken;assert.equal((await runnerHandler(req('document_summaries',{leaseToken:'wrong',summaries:[]}),env)).status,409);
  await runnerHandler(req('fundamental_profiles',{leaseToken,profiles:[{ticker:'EXAMPLE.NS',name:'Example Industries Limited',website:'https://example.test'}]}),env);

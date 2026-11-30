@@ -8,4 +8,6 @@ await assert.rejects(()=>runResearchTurn(thread([]),'',{}),/no completed documen
 console.log('PASS: streamed public-research progress, final output/usage capture, no reasoning/portfolio logging, prohibited-tool rejection and explicit provider/incomplete-document failures.');
 
 const reportTurn=await runResearchTurn(thread([{type:'item.completed',item:{type:'mcp_tool_call',server:'annual_reports',tool:'read_cached_summary'}},{type:'item.completed',item:{type:'agent_message',text:'{}'}}]),'',{},{allowReports:true});assert.equal(reportTurn.documentReads,1);
+assert.equal(reportTurn.publicLookups,0,'Reading an uploaded report alone is not external research');
+const issuerTurn=await runResearchTurn(thread([{type:'item.completed',item:{type:'mcp_tool_call',server:'annual_reports',tool:'read_public_document'}},{type:'item.completed',item:{type:'agent_message',text:'{}'}}]),'',{},{allowReports:true});assert.equal(issuerTurn.publicLookups,1);
 for(const item of [{type:'mcp_tool_call',server:'other_server',tool:'read_cached_summary'},{type:'mcp_tool_call',server:'annual_reports',tool:'write_file'}])await assert.rejects(()=>runResearchTurn(thread([{type:'item.started',item}]),'',{},{allowReports:true}),/outside public web/);

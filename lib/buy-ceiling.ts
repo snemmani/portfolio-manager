@@ -12,3 +12,19 @@ export function buyCeiling(researchedEntry:unknown,intrinsic:any,returnCeiling?:
 export function hasUsableBuyCeiling(check:any){
  return ['supported','valuation','return'].includes(check?.status)&&Number.isFinite(check?.valuation?.ceiling)&&check.valuation.ceiling>0;
 }
+
+/** Price caps use the trading currency. Cash and technical timing are checked separately. */
+export function purchaseLimit(check:any, candidate?:any, gate?:any){
+ if(!hasUsableBuyCeiling(check))return null;
+ const limits=[{price:check.valuation.maxEntry,source:'Company valuation'},
+  ...(check.valuation.codeBinding?[{price:check.valuation.codeValue,source:'Formula valuation'}]:[]),
+  {price:check.valuation.returnCeiling,source:'Five-year return and bear-case limits'},
+  {price:positive(candidate?.researchPrice)?candidate.researchPrice*1.05:null,source:'5% above the screen price'},
+  {price:gate?.active?gate.target:null,source:'Re-entry price after the recorded sale'}]
+  .filter(({price})=>positive(price));
+ const raw=Math.min(check.valuation.ceiling,...limits.map(l=>l.price));
+ const cents=Math.floor(raw*100);
+ const price=(cents/100<=raw?cents:cents-1)/100;
+ return price>0?{price,limits,binding:limits.find(l=>l.price===raw)?.source||'Investment valuation'}:null;
+}
+const positive=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value)&&value>0;

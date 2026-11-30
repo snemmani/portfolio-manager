@@ -2,7 +2,6 @@
 
 import { Fragment, useState, useMemo, useEffect } from 'react';
 import { Search, ExternalLink, AlertTriangle, TrendingUp, ChevronRight, ArrowDown, ArrowUp } from 'lucide-react';
-import { ImpliedGrowth } from './scorecard';
 import { ReportEvidence } from '../report-evidence';
 import { date } from './shared';
 import { useDiscovery } from './view-data';
@@ -10,27 +9,35 @@ import type { ViewProps } from './types';
 import InvestmentDecision from '../investment-decision';
 import CashResearchQueue from '../cash-research-queue';
 import PurchaseCard from '../purchase-card';
+import BuyLimit from '../buy-limit';
 import DiscoveryCoverage from '../discovery-coverage';
 import InlineTradePlan from '../inline-trade-plan';
 import { allocationExplanations } from '../../lib/allocation-explanations';
 import { planDiscovery } from '../../lib/discovery';
+import {candidateDecision,decisionResearchPolicy} from '../../lib/holding-steps';
 import {shortlistCheck} from '../../lib/fundamental-policy';
 import {cagrText} from '../return-potential';
 import { candidateReview, discoveryCoverage } from '../../lib/discovery-review';
 import QueueResearchButton from '../research/queue-button';
 import { discoveryPriority } from '../../lib/recommendation-order';
-import { Panel, GateGlyphs, ValuePct, Segmented, Empty } from '../terminal/ui';
-import { inr, px, pct, symbol } from '../terminal/format';
+import { Panel, Segmented, Empty } from '../terminal/ui';
+import { px, symbol } from '../terminal/format';
 import { cn } from '@/lib/utils';
+import {screenEvidence} from '../../lib/screen-evidence';
+import {ruleIdeas} from '../../lib/event-policy';
+import DecisionBrief from '../decision-brief';
+import {decisionBrief} from '../../lib/decision-brief';
+import {useResearchStatus} from '../research/activity';
 
 type Status = 'shortlist' | 'eligible' | 'watchlist' | 'rejected' | 'reviewed';
 type SortKey = 'priority' | 'value' | 'roce' | 'growth' | 'implied' | 'cagr3' | 'cagr5' | 'ticker';
 const PAGE = 50;
+const cashAmount = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:0,maximumFractionDigits:2});
 
-const field = 'h-8 rounded-md border border-line bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const field = 'h-8 min-w-0 w-full rounded-md border border-line bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const label = 'grid gap-1 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground';
 
-export default function DeployView({ data, portfolio, showExecution }: ViewProps) {
+export default function DeployView({ data, portfolio, showExecution, navigate }: ViewProps) {
   const [budget, setBudget] = useState('');
   const [market, setMarket] = useState('India');
   const [status, setStatus] = useState<Status>('shortlist');
@@ -38,13 +45,18 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'priority', desc: false });
   const [shown, setShown] = useState(PAGE);
   const [open, setOpen] = useState<string | null>(null);
+  const [showResearch, setShowResearch] = useState(false);
   const [shownBlockers, setShownBlockers] = useState(30);
 
   const discoveryState = useDiscovery(portfolio);
   const discoveryData = discoveryState.data;
-  const discovery = discoveryData?.discovery;
+  // Use the same review snapshot as Holdings and Decisions; keep discovery's universe.
+  const discovery = useMemo(()=>decisionResearchPolicy(discoveryData?.discovery,data?.decisionPolicy,data?.holdings||[],!!discoveryState.error),[discoveryData,data,discoveryState.error]);
   const portfolios = data?.portfolios || [];
   const p = portfolios.find((x: any) => x.name === portfolio);
+  const ideas = useMemo(() => p && discovery && discoveryData?.rulesBased
+    ? ruleIdeas([p], discovery)
+    : discoveryData?.ideas || [], [p, discovery, discoveryData]);
 
   useEffect(() => {
     setShown(PAGE);
@@ -54,8 +66,16 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
   }, [market, portfolio]);
   useEffect(() => {
     setShown(PAGE);
-    setOpen(null);
   }, [status, search, sort]);
+
+  const researchStatus = useResearchStatus();
+  const researchEnabled = researchStatus.data?.enabled === true;
+  // Same snapshot, screen and review evidence as the cash plan below; presentation only.
+  const brief = useMemo(() => {
+    if (!data?.portfolios || !discovery?.candidates || discovery.fundamentalPolicy === 'unavailable') return null;
+    try { return decisionBrief({ snapshot: data, policy: discovery, research: { enabled: researchEnabled }, portfolio }); }
+    catch { return null; }
+  }, [data, discovery, researchEnabled, portfolio]);
 
   const setPortfolio = (name: string) => window.dispatchEvent(new CustomEvent('arthapalana-portfolio', { detail: name }));
 
@@ -70,15 +90,15 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
             {
               ...(discovery || {}),
               rulesBased: true,
-              fundamentalPolicy: 'investor-v1',
+              fundamentalPolicy: discovery?.fundamentalPolicy,
               combinedTotal: data?.totals?.value,
               holdingRecommendations: discoveryData?.holdingRecommendations || [],
               reportAsOf: discoveryData?.reportAsOf,
             },
-            discoveryData?.ideas || [],
+            ideas,
           )
         : null,
-    [p, data, budget, market, discoveryData, discovery],
+    [p, data, budget, market, discoveryData, discovery, ideas],
   );
 
   const allocationBlocks = useMemo(
@@ -89,27 +109,30 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
             (data?.holdings || []).filter((h: any) => h.currency === (market === 'India' ? 'INR' : 'USD')),
             market,
             discovery ? { ...discovery, candidates: discovery.candidates.filter((c: any) => c.market === (market === 'India' ? 'IN' : 'US')) } : null,
-            discoveryData?.ideas || [],
+            ideas,
             plan,
           ).sort((a: any, b: any) => a.kind.localeCompare(b.kind) || a.ticker.localeCompare(b.ticker))
         : [],
-    [plan, p, data, market, discoveryData, discovery],
+    [plan, p, data, market, discovery, ideas],
   );
 
-  const ideaFor = (ticker: string) => (discoveryData?.ideas || []).find((i: any) => i.ticker === ticker && i.portfolio === portfolio);
+  const ideaFor = (ticker: string) => ideas.find((i: any) => i.ticker === ticker && i.portfolio === portfolio);
   const candidates = useMemo(
     () =>
       (discovery?.candidates || [])
         .filter((c: any) => c.market === (market === 'India' ? 'IN' : 'US'))
-        .map((c: any) => {const {potential,qualified}=shortlistCheck(discovery,c);return ({
-          ...c,_return:potential,_shortlisted:qualified,
-          _rank: discoveryPriority(c, (discoveryData?.ideas || []).find((i: any) => i.ticker === c.ticker && i.portfolio === portfolio)?.decision),
+        .map((c: any) => {const {potential,qualified}=shortlistCheck(discovery,c);
+          const held=(data?.holdings||[]).find((h:any)=>h.ticker===c.ticker&&h.portfolio===portfolio);
+          const decision=held?.decision||candidateDecision(c,discovery,data,p,plan);
+          return ({
+          ...c,_decision:decision,_return:potential,_shortlisted:qualified,
+          _rank: discoveryPriority(c, ideas.find((i: any) => i.ticker === c.ticker && i.portfolio === portfolio)?.decision),
           _value: c.scorecard?.intrinsic?.value ? c.price / c.scorecard.intrinsic.value : null,
           _roce: c.scorecard?.businessModel?.lender ? (c.scorecard?.metrics?.roeMedian ?? c.metrics?.roe) : (c.scorecard?.metrics?.roceMedian ?? c.metrics?.roce),
           _growth: c.scorecard?.metrics?.revenueCagr ?? c.metrics?.revenue_growth_yoy,
           _implied: c.scorecard?.reverseDcf?.impliedGrowthPct,
         })}),
-    [discovery, discoveryData, market, portfolio],
+    [discovery, ideas, market, portfolio, data, p, plan],
   );
   const counts = useMemo(() => {
     const n: Record<Status, number> = { shortlist:0,eligible: 0, watchlist: 0, rejected: 0, reviewed: 0 };
@@ -130,8 +153,20 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
     });
   }, [candidates, status, search, sort]);
 
-  const buyCoverage = discoveryCoverage(candidates, portfolio, discoveryData?.ideas || [], plan?.allocations || []);
-  const entryWatchCount = candidates.filter((c: any) => ideaFor(c.ticker)?.fundamentalStatus === 'valuation' || ideaFor(c.ticker)?.fundamentalStatus === 'return').length;
+  const buyCoverage = discoveryCoverage(candidates, portfolio, ideas, plan?.allocations || []);
+  const entryWatchCount = candidates.filter((c: any) => ['valuation','return'].includes(c._decision.key)).length;
+  const waits: any[] = candidates.filter((c:any) => c.status==='eligible' && c._decision.group==='wait');
+  const waitCounts = Array.from(new Set(waits.map(c => c._decision.label as string))).map(label => ({
+    label,count:waits.filter(c => c._decision.label===label).length,
+  })).sort((a,b)=>b.count-a.count);
+  const nextWaits = [...waits].sort((a,b)=>Number(!!b._decision.buyLimit)-Number(!!a._decision.buyLimit)||a._rank-b._rank).slice(0,4);
+  function showCandidate(ticker:string){
+    setStatus('eligible');
+    setSearch(ticker);
+    setOpen(ticker);
+    setShowResearch(true);
+    requestAnimationFrame(()=>document.getElementById('cash-stock-research')?.scrollIntoView({block:'start'}));
+  }
   const head = (key: SortKey, text: string, cls = '') => (
     <th className={cn('px-2 font-semibold', cls)}>
       <button
@@ -145,10 +180,11 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
   );
 
   return (
-    <div className="grid gap-3">
+    <div className="grid min-w-0 grid-cols-1 gap-3">
+      {brief && <DecisionBrief brief={brief} onDecisions={() => navigate('Recommendations')} onSettings={() => navigate('Settings')} />}
       {/* Cash plan */}
       <Panel title="Cash plan" meta={p ? `${p.name} · ${market}` : undefined} flush>
-        <div className="grid gap-3 border-b border-line p-3 sm:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-1 gap-3 border-b border-line p-3 sm:grid-cols-3">
           <label className={label}>
             Portfolio
             <select
@@ -189,30 +225,26 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
         {!plan ? (
           <Empty>Choose a portfolio to calculate its cash plan.</Empty>
         ) : (
-          <div className="grid gap-3 p-3">
+          <div className="grid min-w-0 grid-cols-1 gap-3 p-3">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h3 className="text-sm font-semibold">
-                {plan.allocations.length
+                {!discovery||discovery.fundamentalPolicy==='unavailable'?'Cash plan unavailable — reconnecting to current checks':!p.complete||discovery.householdComplete===false?'Refresh prices or records before investing':plan.budget<=0?'No cash available in this budget':plan.allocations.length
                   ? 'Proposed purchases'
                   : entryWatchCount
-                    ? 'Waiting for better entry prices'
+                    ? 'Keep cash while prices or evidence change'
                     : buyCoverage.pending
-                      ? 'Awaiting investment research'
+                      ? 'Keep cash while company research is pending'
                       : 'No qualifying buys at current prices'}
               </h3>
-              <span className="rounded-sm border border-gain/30 bg-gain-soft px-1.5 text-[11px] font-semibold text-gain">BUY-ONLY</span>
+
             </div>
-            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-8 [&>div]:bg-panel [&>div]:px-3 [&>div]:py-2">
+            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-3 [&>div]:bg-panel [&>div]:px-3 [&>div]:py-2">
               {(
                 [
-                  ['Budget', inr(plan.budget), 'sm:col-span-1'],
-                  ['Assigned', inr(plan.budget - plan.reserve), ''],
-                  ['Reserve', inr(plan.reserve), ''],
-                  ['Screened', buyCoverage.eligible, ''],
-                  ['Reviewed', buyCoverage.reviewed, ''],
-                  ['Awaiting research', buyCoverage.pending, ''],
-                  ['Approved', buyCoverage.approved, ''],
-                  ['Sized', buyCoverage.sized, ''],
+                  ['Available cash', cashAmount.format(Math.max(0,p.cash)), ''],
+                  ['Proposed spend', cashAmount.format(plan.budget - plan.reserve), ''],
+                  ['Cash left', cashAmount.format(Math.max(0,p.cash) - (plan.budget - plan.reserve)), ''],
+
                 ] as any[]
               ).map(([k, v]) => (
                 <div key={k}>
@@ -222,26 +254,39 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
               ))}
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {plan.allocations.length
-                ? 'These stocks have a supported investment case and pass the financial, valuation, event and budget checks. Each price plan shows whether a purchase is actionable; closed markets or failed technical checks keep it conditional.'
+              {!discovery||discovery.fundamentalPolicy==='unavailable'?'The current checks could not be loaded. This is a data problem, not a verdict on the stocks.':!p.complete||discovery.householdComplete===false?'Complete prices and portfolio records are needed to check position limits.':plan.budget<=0?'Choose a funded portfolio and a positive budget to assess purchases.':plan.allocations.length
+                ? 'Available cash comes from the portfolio ledger. These estimates use the latest quotes and your budget. Check each order for the current quantity, price and remaining restrictions.'
                 : entryWatchCount
-                  ? `${entryWatchCount} researched companies have supported cases, but prices are above their buy ceilings. ${buyCoverage.pending} other candidates await research.`
+                    ? `${entryWatchCount} companies are waiting for a lower entry price. ${buyCoverage.pending} other candidates await research.`
                   : buyCoverage.pending
-                    ? `${buyCoverage.pending} screen-passing candidates still need a completed investment decision. This is unfinished research, not a finding that nothing suitable exists.`
+                    ? `${buyCoverage.pending} companies still need research. Until that finishes, the app cannot determine whether they are suitable purchases.`
                     : 'The assessed stocks do not meet the investment, entry-price or portfolio requirements. Reasons are listed below.'}
             </p>
 
             {plan.allocations.length > 0 && (
-              <div className="grid gap-3">
+              <div className="grid min-w-0 grid-cols-1 gap-3">
                 {plan.allocations.map((a: any) => (
                   <PurchaseCard key={a.ticker} allocation={a} portfolio={p} holdings={data?.holdings || []} discovery={discovery} budget={String(plan.budget)} revision={data?.asOf + ':' + discovery?.asOf} />
                 ))}
               </div>
             )}
+            {waits.length>0&&discovery?.fundamentalPolicy!=='unavailable'&&<section className="grid gap-2 rounded-md border border-line p-3 text-xs">
+              <h3 className="text-sm font-semibold">What are we waiting for?</h3>
+              <p className="text-muted-foreground">{waitCounts.map(({label,count})=>`${label} (${count})`).join(' · ')}</p>
+              <ul className="grid gap-2 divide-y divide-line">
+                {nextWaits.map(c=><li className="grid gap-1 pt-2" key={c.ticker}>
+                  <button className="justify-self-start font-medium text-brand" onClick={()=>showCandidate(c.ticker)}>{symbol(c.ticker)} · {c._decision.label}</button>
+                  <BuyLimit value={c._decision.buyLimit} currency={c.currency}/>
+                  <p>{c._decision.detail||c._decision.next}</p>
+                  {['missing','financial-reconciliation','return-reconciliation','incomplete'].includes(c._decision.key)&&
+                   <a className="justify-self-start text-brand hover:underline" href={`/reports?ticker=${encodeURIComponent(c.ticker)}`}>Open this company’s reports</a>}
+                </li>)}
+              </ul>
+            </section>}
             {discovery && (
-              <div>
+              <details className="rounded-md border border-line p-3 text-xs"><summary className="cursor-pointer font-medium">Research progress</summary>
                 <CashResearchQueue data={data} discovery={discovery} portfolio={p} market={market} budget={plan.budget} onPrice={(ticker) => showExecution(ticker, p.name, String(plan.budget))} />
-              </div>
+              </details>
             )}
 
             <details className="group rounded-md border border-line">
@@ -277,15 +322,15 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
               </div>
             </details>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Whole shares in India · four decimals in the US · new entries 3% minimum at low conviction, 5% otherwise · 15% position cap · household exposure checked · no automatic orders.
+              Position limits, minimum purchase sizes and waiting periods still apply. No orders are placed automatically.
             </p>
           </div>
         )}
       </Panel>
 
-      {/* Screener */}
+      <details id="cash-stock-research" open={showResearch} onToggle={e=>setShowResearch(e.currentTarget.open)} className="min-w-0 rounded-md border border-line bg-panel p-3"><summary className="cursor-pointer text-sm font-medium">Explore stocks and research</summary>
       <Panel
-        title="Screener"
+        title="Explore stocks"
         meta={discovery ? `${market === 'India' ? 'NSE' : 'US'} · screened ${date(discovery.asOf)} · ${discovery.screens.length} screens` : undefined}
         flush
         actions={
@@ -304,11 +349,11 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
                 value={status}
                 onChange={setStatus}
                 options={[
-                  { value:'shortlist',label:'Return shortlist',count:counts.shortlist },
+                  { value:'shortlist',label:'Meets return target',count:counts.shortlist },
                   { value: 'eligible', label: 'Financial screen', count: counts.eligible },
                   { value: 'reviewed', label: 'Reviewed', count: counts.reviewed },
                   { value: 'watchlist', label: 'Watchlist', count: counts.watchlist },
-                  { value: 'rejected', label: 'Fails a gate', count: counts.rejected },
+                  { value: 'rejected', label: 'Financial concerns', count: counts.rejected },
                 ]}
               />
               <label className="relative ml-auto">
@@ -336,20 +381,15 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
                     <th className="w-6" />
                     {head('ticker', 'Stock', 'pl-1')}
                     <th className="hidden px-2 font-semibold lg:table-cell">Sector</th>
-                    <th className="hidden px-2 font-semibold sm:table-cell">Gates</th>
-                    {head('growth', 'Rev CAGR', 'text-right hidden md:table-cell')}
-                    {head('roce', 'ROCE/ROE', 'text-right hidden md:table-cell')}
-                    {head('value', 'P / Value', 'text-right')}
-                    {head('implied', 'Implied g', 'text-right hidden xl:table-cell')}
                     {head('cagr3','3y total return','text-right hidden md:table-cell')}
                     {head('cagr5','5y total return','text-right')}
-                    <th className="hidden px-2 font-semibold xl:table-cell">Status</th>
+                    <th className="px-2 font-semibold">Decision</th>
                     <th className="px-3 text-right font-semibold">Price</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.slice(0, shown).map((c: any) => {
-                    const review = candidateReview(c, portfolio, discoveryData.ideas);
+                    const review = candidateReview(c, portfolio, ideas);
                     const idea = ideaFor(c.ticker);
                     const isOpen = open === c.ticker;
                     return (
@@ -371,50 +411,22 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
                           <td className="hidden px-2 text-xs text-muted-foreground lg:table-cell">
                             {c.sector} <span className="font-mono">· {c.category}</span>
                           </td>
-                          <td className="hidden px-2 sm:table-cell">
-                            <GateGlyphs scorecard={c.scorecard} />
-                          </td>
-                          <td className="hidden px-2 text-right font-mono tabular-nums md:table-cell">{pct(c._growth)}</td>
-                          <td className="hidden px-2 text-right font-mono tabular-nums md:table-cell">{pct(c._roce, { signed: false })}</td>
-                          <td className="px-2 text-right">
-                            <ValuePct price={c.price} scorecard={c.scorecard} />
-                          </td>
-                          <td className="hidden px-2 text-right xl:table-cell">
-                            <span >
-                              <ImpliedGrowth reverse={c.scorecard?.reverseDcf} />
-                            </span>
-                          </td>
                           <td className="hidden px-2 text-right font-mono md:table-cell">{cagrText(c._return?.scenarios?.[0]?.cagr)}</td>
                           <td className={'px-2 text-right font-mono '+(c._return?.passes?'text-gain':'text-warn')}>{cagrText(c._return?.scenarios?.[1]?.cagr)}</td>
-                          <td className="hidden max-w-[14rem] truncate px-2 text-xs text-muted-foreground xl:table-cell" title={review.reasons[0]}>
-                            {review.label}
+                          <td className="max-w-[14rem] px-2 text-xs text-muted-foreground" title={c._decision.reason}>
+                            {c._decision.label}
                           </td>
                           <td className="px-3 text-right font-mono tabular-nums">{px(c.price, c.currency)}</td>
                         </tr>
                         {isOpen && (
                           <tr className="border-b border-line bg-background">
-                            <td colSpan={12} className="p-3">
+                            <td colSpan={7} className="p-3">
                               <div className="grid gap-3 lg:grid-cols-2">
                                 <div className="grid min-w-0 content-start gap-3">
-                                  <div className="text-xs text-muted-foreground sm:hidden">
-                                    <GateGlyphs scorecard={c.scorecard} labels />
-                                  </div>
-                                  <div>
-                                    {c.status === 'eligible' ? (
-                                      <InvestmentDecision discovery={discovery} ticker={c.ticker} price={c.price} period={c.metrics?.statementDate} portfolioReason={idea?.decision === 'enter' ? undefined : review.reasons[0]} />
-                                    ) : (
-                                      <>
-                                        <p className="text-[13px]">
-                                          <strong>{review.label}</strong>
-                                        </p>
-                                        <ul className="mt-1 grid list-disc gap-0.5 pl-4 text-xs text-muted-foreground">
-                                          {review.reasons.slice(0, 3).map((r: string) => (
-                                            <li key={r}>{r}</li>
-                                          ))}
-                                        </ul>
-                                      </>
-                                    )}
-                                  </div>
+                                  <div><strong>{c._decision.label}</strong><p className="mt-1 text-sm">{c._decision.reason}</p><p className="mt-1 text-xs text-muted-foreground">{c._decision.detail||c._decision.next}</p></div>
+                                  <BuyLimit value={c._decision.buyLimit} currency={c.currency} details/>
+                                  <p className="text-xs text-muted-foreground">Financial check {date(screenEvidence(c,discovery).checkedAt)} · {screenEvidence(c,discovery).fresh?'current':'refresh needed'}</p>
+                                  <InvestmentDecision discovery={discovery} ticker={c.ticker} price={c.price} period={c.metrics?.statementDate} decision={c._decision}/>
                                   <details className="text-xs">
                                     <summary className="cursor-pointer font-medium text-muted-foreground">Screen criteria & evidence</summary>
                                     <ul className="mt-1 grid gap-1">
@@ -481,13 +493,14 @@ export default function DeployView({ data, portfolio, showExecution }: ViewProps
                 <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" /> Screening coverage and data sources
               </summary>
               <div className="border-t border-line p-3">
-                <p className="mb-2 text-xs text-muted-foreground">{discovery.scope}. Seven Jarvis gates are mandatory; warnings only reduce the position size.</p>
+                <p className="mb-2 text-xs text-muted-foreground">{discovery.scope}. Financial, research, return and order checks remain in force.</p>
                 <DiscoveryCoverage discovery={discovery} market={market} />
               </div>
             </details>
           </>
         )}
       </Panel>
+      </details>
     </div>
   );
 }

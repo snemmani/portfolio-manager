@@ -46,7 +46,7 @@ async function poll(env:any,origin:string){
  try{const snap=await executions.snapshot();const targets=snap.holdings.filter((h:any)=>!h.nonDiscretionary&&['Trim','Add candidate','Profit review'].includes(h.action)).map((h:any)=>({ticker:h.ticker,portfolio:h.portfolio}));
  let ideas:any[]=[];
  if(env.RULES_BASED_BUYS==='1'){ideas=(await executions.discovery()).ideas||[];}
- else{const report=await env.DB.prepare("SELECT new_stock_ideas_json FROM reports WHERE id='latest' AND provider IN ('antigravity','codex-subscription')").first();ideas=JSON.parse(report?.new_stock_ideas_json||'[]');}
+ else{const report=await env.DB.prepare("SELECT new_stock_ideas_json FROM reports WHERE id='latest' AND provider IN ('claude-code','antigravity','codex-subscription')").first();ideas=JSON.parse(report?.new_stock_ideas_json||'[]');}
  for(const idea of ideas)if(idea.decision==='enter')targets.push({ticker:idea.ticker,portfolio:idea.portfolio});
  for(const target of targets){try{const q=new URLSearchParams({...target,intent:'recommended'}),r=await executions.response({...target,intent:'recommended'});if(!r.ok)continue;const d:any=await r.json();if(!tradeSummary(d,d.plan?.side).ready)continue;
  const existing=await env.DB.prepare('SELECT id FROM price_alerts WHERE ticker=? AND portfolio=? AND side=? AND expires=? LIMIT 1').bind(d.ticker,d.portfolio,d.plan.side,new Date(d.technical.sessionEnd*1000).toISOString()).first();if(existing)continue;

@@ -3,7 +3,7 @@ import {fundamentalCheck} from './fundamental-policy';
 import {dashboard,invalidateDashboard,records} from './data';
 import {loadExecutionContext} from './execution';
 import {withDataBudget} from './data-budget';
-import {pack,unpack,compactSnapshot,revision,ledgerRows} from './review-values';
+import {pack,unpack,compactSnapshot,compactReviewFrame,revision,ledgerRows} from './review-values';
 import {marketState} from './market-store';
 import {marketTargets,newsTargets} from './market-targets';
 import {storedDiscovery,saveDiscovery,DISCOVERY_VERSION} from './discovery-store';
@@ -89,17 +89,15 @@ export async function reviewProtocol(b:any,env:any):Promise<Response>{
   await env.DB.batch([env.DB.prepare("UPDATE market_state SET events_json=? WHERE id='local' AND lease_token=?").bind(JSON.stringify(events),b.lease),env.DB.prepare("UPDATE market_reviews SET events_hash=?,phase='events' WHERE id=?").bind(hash,r.id)]);return reply({ok:true});
  }
  if(b.operation==='context'){
-  if(r.frame_json)return reply({frame:await unpack(r.frame_json)});
+  if(r.frame_json)return reply({frame:{...await unpack(r.frame_json),snap}});
   if(!r.events_hash)return reply({error:'Current event results are required',code:'PHASE_MISMATCH'},409);
   if(await reviewGuards(env)!==r.guard_revision)return obsolete(env,r,b,'Trade policy or event approvals changed during the review. Restarting with current checks.');
   return stage(env,r,b,'context',async token=>{
    const frame=await withDataBudget(45000,()=>loadExecutionContext(env,snap));
-   // Keep the full eligible pool for shared cash allocation, without unrelated evidence/report copies.
-   frame.live.discovery.candidates=frame.live.discovery.candidates.filter((c:any)=>c.status==='eligible');delete frame.live.technicalPlans;delete frame.live.monitor;
-   if(frame.report)frame.report={as_of:frame.report.as_of,recommendations_json:frame.report.recommendations_json,new_stock_ideas_json:frame.report.new_stock_ideas_json};
    frame.frameAt=time;frame.expiresAt=r.expires_at;frame.reviewId=r.id;frame.targets=marketTargets(snap,frame.live);
-   const result=await env.DB.prepare("UPDATE market_reviews SET frame_json=?,phase='ready' WHERE id=? AND busy_token=? AND EXISTS(SELECT 1 FROM market_state WHERE lease_token=?)").bind(await pack(frame),r.id,token,b.lease).run();
-   if(!result.meta.changes)return reply({error:'Review ownership changed',code:'LEASE_LOST'},409);return reply({frame});
+   const saved=compactReviewFrame(frame);
+   const result=await env.DB.prepare("UPDATE market_reviews SET frame_json=?,phase='ready' WHERE id=? AND busy_token=? AND EXISTS(SELECT 1 FROM market_state WHERE lease_token=?)").bind(await pack(saved),r.id,token,b.lease).run();
+   if(!result.meta.changes)return reply({error:'Review ownership changed',code:'LEASE_LOST'},409);return reply({frame:{...saved,snap}});
   });
  }
  if(b.operation==='screen_finish'){

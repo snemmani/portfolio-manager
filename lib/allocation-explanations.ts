@@ -1,5 +1,6 @@
 import {fundamentalCheck} from './fundamental-policy';
 import {candidateReview} from './discovery-review';
+import {screenEvidence} from './screen-evidence';
 /** Explain only gates used by the cash planner; never turn missing evidence into a failed metric. */
 export function allocationExplanations(portfolio:any,holdings:any[],market:string,discovery:any,ideas:any[],plan:any){
  const allocated=new Set(plan.allocations.map((a:any)=>a.ticker)),currency=market==='India'?'INR':'USD';
@@ -42,7 +43,7 @@ export function allocationExplanations(portfolio:any,holdings:any[],market:strin
  const investment=fundamentalCheck(discovery,c.ticker,c.price,c.metrics?.statementDate);if(!investment.clear)reasons.push(investment.reason);
  const review=candidateReview(c,portfolio.name,ideas);
  if(c.status==='eligible'&&review.state!=='enter')reasons.push(...review.reasons);
- if(c.market===selectedMarket&&(!Number.isFinite(Date.parse(discovery.asOf))||Date.now()-Date.parse(discovery.asOf)>6*3600000))reasons.push('Screening research is older than six hours or unavailable; refresh research before a new entry.');
+ if(c.market===selectedMarket&&!screenEvidence(c,discovery).fresh)reasons.push('Screening research is older than six hours or unavailable; refresh research before a new entry.');
  const skipped=plan.skipped?.find((s:any)=>s.ticker===c.ticker);if(skipped)reasons.push(...(skipped.reasons||[skipped.reason]));
  rows.push({ticker:c.ticker,kind:'New-stock candidate',state:review.state,label:review.label,reasons:[...new Set(reasons.length?reasons:['No purchase quantity fits the remaining budget and exposure limits.'])]});
  }

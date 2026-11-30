@@ -86,7 +86,7 @@ export default function SettingsView() {
               </div>
               <div>
                 <dt className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground">Auth</dt>
-                <dd className="mt-0.5 truncate font-mono">{runner?.auth_mode === 'antigravity' ? 'Antigravity' : runner?.auth_mode || '—'}</dd>
+                <dd className="mt-0.5 truncate font-mono">{runner?.auth_mode === 'claude-code' ? 'Claude Code' : runner?.auth_mode || '—'}</dd>
               </div>
               <div>
                 <dt className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground">Heartbeat</dt>
@@ -103,12 +103,12 @@ export default function SettingsView() {
             <label className="grid gap-1">
               <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">Model override (optional)</span>
               <input
-                placeholder="gemini-3.8-flash-high (default)"
+                placeholder="opus (default)"
                 value={config.model}
                 onChange={(e) => setConfig({ ...config, model: e.target.value })}
                 className="h-8 rounded-md border border-line bg-background px-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
-              <span className="text-[11px] text-muted-foreground">Must be available to your Antigravity account. Unavailable models fail; they never switch to API billing.</span>
+              <span className="text-[11px] text-muted-foreground">Must be available to your Claude Code account. Unavailable models fail; they never switch to API billing.</span>
             </label>
 
             <div className="flex items-start gap-3 rounded-md border border-line p-3">
@@ -152,7 +152,7 @@ export default function SettingsView() {
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-muted-foreground">Missed reviews are not replayed. A running report can finish. Manual research uses your Antigravity allowance.</p>
+            <p className="text-[11px] text-muted-foreground">Missed reviews are not replayed. A running report can finish. Manual research uses your Claude Code allowance.</p>
           </div>
         </Panel>
 
@@ -165,7 +165,7 @@ export default function SettingsView() {
 
       <aside className="grid gap-3 text-sm">
         {[
-          [LockKeyhole, 'Login stays on this machine', 'Your Antigravity login lives in the app’s private Docker credential mount. The researcher runs in an isolated profile with paid-credit fallback disabled.'],
+          [LockKeyhole, 'Login stays on this machine', 'Your Claude Code login lives in the app’s private Docker credential mount. The researcher runs in an isolated profile with paid-credit fallback disabled.'],
           [Activity, 'No API credit usage', 'API-key authentication is refused, inherited API credentials are excluded, and quota failures stop research. When this machine is offline the dashboard keeps the last report and shows its age.'],
         ].map(([Icon, title, body]: any) => (
           <Panel key={title}>
@@ -176,8 +176,8 @@ export default function SettingsView() {
           </Panel>
         ))}
         <Panel>
-          <a href="https://antigravity.google/docs/cli/headless/" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs text-brand hover:underline">
-            Antigravity CLI documentation <ExternalLink className="size-3" />
+          <a href="https://code.claude.com/docs/en/headless" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs text-brand hover:underline">
+            Claude Code CLI documentation <ExternalLink className="size-3" />
           </a>
         </Panel>
       </aside>

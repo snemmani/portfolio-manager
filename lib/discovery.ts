@@ -1,6 +1,8 @@
 import {fundamentalCheck} from './fundamental-policy';
 import {eventSafetyFor} from './event-policy';
 import {recheckCandidate} from './discovery-review';
+import {screenEvidence} from './screen-evidence';
+import {purchaseLimit} from './buy-ceiling';
 import { isStale, RULES } from './engine';
 export function validateDiscovery(discovery:any,snapshot:any){
  if(!discovery||!Array.isArray(discovery.candidates)||discovery.candidates.length>2000||!Array.isArray(discovery.screens)||discovery.screens.length>30||!Array.isArray(discovery.errors)||discovery.errors.length>200)throw Error('Invalid discovery payload');
@@ -36,7 +38,15 @@ export function validateIdeas(ideas:any,snapshot:any){
  return {...idea,decision,targetWeightPct,market:c.market,category:c.category,screenStatus:c.status};
  });
 }
-export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:string,discovery:any,ideas:any[]){
+type PlanOptions={
+ now?:number;
+ checkHolding?:(holding:any)=>ReturnType<typeof fundamentalCheck>;
+ checkNew?:(candidate:any)=>ReturnType<typeof fundamentalCheck>;
+ additionLimit?:(holding:any)=>{room:number;reason:string};
+};
+export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:string,discovery:any,ideas:any[],options?:PlanOptions){
+ const at=options?.now??Date.now();
+ const check=(h:any)=>{const override=h.isNew?options?.checkNew:options?.checkHolding;return override?override(h):fundamentalCheck(discovery,h.ticker,h.price,h.metrics?.statementDate||h.fundamentals?.date,at);};
  const available=Math.max(0,Math.min(Number.isFinite(budget)?budget:0,portfolio.cash));let remaining=available;
  const allocations:any[]=[],skipped:any[]=[];
  const selected=(ideas||[]).filter(i=>i.portfolio===portfolio.name&&i.market===(market==='India'?'IN':'US'));
@@ -48,25 +58,30 @@ export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:
  const candidates=selected.filter((i,index)=>i.decision==='enter'&&!own.some(h=>h.ticker===i.ticker)&&selected.findIndex(x=>x.ticker===i.ticker&&x.decision==='enter')===index).map(i=>{const c=discovery?.candidates?.find((c:any)=>c.ticker===i.ticker);return c?{...c,idea:i,isNew:true,existingValue:0,aggregateValue:holdings.filter(h=>h.ticker===c.ticker).reduce((sum,h)=>sum+(h.value||0),0),fx:c.currency==='INR'?1:discovery.fx}:null}).filter(Boolean);
  for(const h of own.filter(h=>h.action==='Add candidate'&&h.currency===(market==='India'?'INR':'USD')&&!h.nonDiscretionary)){
  const review=(discovery?.holdingRecommendations||[]).find((r:any)=>r.portfolio===portfolio.name&&r.ticker===h.ticker);
- const fresh=Number.isFinite(Date.parse(discovery?.reportAsOf))&&Date.now()-Date.parse(discovery.reportAsOf)<=6*3600000;
- const investment=fundamentalCheck(discovery,h.ticker,h.price,h.fundamentals?.date);if(!investment.clear){skipped.push({ticker:h.ticker,reason:investment.reason});continue;}
- const event=eventSafetyFor(discovery,h.ticker);
+ const fresh=Number.isFinite(Date.parse(discovery?.reportAsOf))&&at-Date.parse(discovery.reportAsOf)<=6*3600000;
+ const investment=check(h);if(!investment.clear){skipped.push({ticker:h.ticker,reason:investment.reason});continue;}
+ const event=eventSafetyFor(discovery,h.ticker,at);
  if(discovery?.rulesBased){if(!event.clear){skipped.push({ticker:h.ticker,reason:event.reason});continue;}}
  else if(!fresh||!review||!['buy','add'].includes(review.action)){skipped.push({ticker:h.ticker,reason:!fresh?'A portfolio review from the last six hours is required before buying more.':!review?'The latest portfolio review did not assess whether to add to this holding.':`The portfolio review recommends ${review.action}, rather than buying more. ${review.reasons?.join(' ')||''}`});continue;}
  candidates.push({...h,isNew:false,existingValue:h.value,idea:{targetWeightPct:10,conviction:discovery?.rulesBased?'medium':review.confidence==='low'?'low':'medium',thesis:discovery?.rulesBased?h.reasons.join(' '):review.reasons.join(' ')},status:'eligible',quoteTime:h.quote?.time});
  }
- const discoveryFresh=Number.isFinite(Date.parse(discovery?.asOf))&&Date.now()-Date.parse(discovery.asOf)<=6*3600000;
  for(const c of candidates as any[]){
  const blocked:string[]=[];const fx=c.currency==='INR'?1:c.fx;
- const investment=fundamentalCheck(discovery,c.ticker,c.price,c.metrics?.statementDate||c.fundamentals?.date);if(!investment.clear)blocked.push(investment.reason);
- if(discovery?.rulesBased){const event=eventSafetyFor(discovery,c.ticker);if(!event.clear)blocked.push(event.reason);const gate=discovery.buyGates?.[JSON.stringify([portfolio.name,c.ticker])];if(gate&&!gate.allowed)blocked.push(...gate.reasons);}
+ const investment=check(c);if(!investment.clear)blocked.push(investment.reason);
+ const gate=discovery?.buyGates?.[JSON.stringify([portfolio.name,c.ticker])]??c.buyGate;
+ // Comparison callers supply their own investment policy. They still use the live re-entry/drift checks.
+ const limit=purchaseLimit(investment,c.isNew?c:null,gate);
+ if(discovery?.rulesBased){const event=eventSafetyFor(discovery,c.ticker,at);if(!event.clear)blocked.push(event.reason);const gate=discovery.buyGates?.[JSON.stringify([portfolio.name,c.ticker])];if(gate&&!gate.allowed)blocked.push(...gate.reasons);}
  if(!Number.isFinite(c.idea?.targetWeightPct)||c.idea.targetWeightPct<=0||c.idea.targetWeightPct>15)blocked.push('A valid position target within the 15% cap is required.');
  if(c.status!=='eligible')blocked.push(`Screen result is ${c.status}; an eligible screen is required.`);
  if(!Number.isFinite(c.price)||c.price<=0)blocked.push('A usable current stock price is unavailable.');
  if(!Number.isFinite(fx)||fx<=0)blocked.push('A fresh USD/INR conversion rate is unavailable.');
- if(c.stale||isStale(c.quoteTime,Date.now(),c.currency))blocked.push('The quote is stale or its currency is unverified; refresh market prices.');
- if(c.isNew&&!(c.ruleAsOf?Number.isFinite(Date.parse(c.ruleAsOf))&&Date.now()-Date.parse(c.ruleAsOf)<=6*3600000:discoveryFresh))blocked.push('Screening research is older than six hours or unavailable; refresh research.');
+ if(c.stale||isStale(c.quoteTime,at,c.currency))blocked.push('The quote is stale or its currency is unverified; refresh market prices.');
+ if(c.isNew&&!screenEvidence(c,discovery,at).fresh)blocked.push('Screening research is older than six hours or unavailable; refresh research.');
  if(c.isNew&&c.researchPrice&&c.price>c.researchPrice*1.05)blocked.push(`Price is ${((c.price/c.researchPrice-1)*100).toFixed(1)}% above the research price; the entry must be rechecked above 5%.`);
+ if(gate?.active&&Number.isFinite(gate.target)&&c.price>gate.target)blocked.push('The price is above the re-entry limit after the recorded sale.');
+ if(investment.clear&&!limit&&!(c.isNew?options?.checkNew:options?.checkHolding))blocked.push('A usable maximum buy price is unavailable.');
+ if(investment.clear&&limit&&c.price>limit.price)blocked.push(`The price is above the maximum of ${limit.price.toFixed(2)} ${c.currency}.`);
  if(blocked.length){skipped.push({ticker:c.ticker,reason:blocked.join(' '),reasons:blocked});continue;}
  const researchCap=investment.positionCapPct||15,effectiveTarget=Math.min(c.idea.targetWeightPct,researchCap);
  let cap=Math.min(remaining,Math.max(0,portfolio.value*Math.min(effectiveTarget,RULES.single)/100-c.existingValue),Math.max(0,combined*.15-(c.aggregateValue||0)));
@@ -75,6 +90,8 @@ export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:
  if(['Industrials','Commodities'].includes(c.sector))cap=Math.min(cap,Math.max(0,portfolio.value*.25-cyclical));
  if(c.sector==='Commodities')cap=Math.min(cap,Math.max(0,portfolio.value*.20-commodity));
  if(c.category==='C')cap=Math.min(cap,Math.max(0,portfolio.value*.15-valueCategory));
+ const shadowLimit=options?.additionLimit?.(c);
+ if(shadowLimit)cap=Math.min(cap,Number.isFinite(shadowLimit.room)?Math.max(0,shadowLimit.room):0);
  const unit=c.price*fx,quantity=c.currency==='INR'?Math.floor(cap/unit):Math.floor(cap/unit*10000)/10000,amount=quantity*unit;
  // Whole-share rounding must not breach caps; a new entry below meaningful size is reserved.
  const minimumPct=Math.min(c.idea.conviction==='low'?3:5,researchCap),shareStep=c.currency==='INR'?1:.0001;
@@ -88,10 +105,11 @@ export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:
  if(['Industrials','Commodities'].includes(c.sector))explain('Cyclical exposure cap (25%)',portfolio.value*.25-cyclical);
  if(c.sector==='Commodities')explain('Commodity exposure cap (20%)',portfolio.value*.20-commodity);
  if(c.category==='C')explain('Category C exposure cap (15%)',portfolio.value*.15-valueCategory);
+ if(shadowLimit)explain(shadowLimit.reason,shadowLimit.room);
  if(c.currency==='INR'&&cap<unit)reasons.push(`One whole share costs ${inr(unit)}; only ${inr(cap)} can be allocated under these limits.`);
  else if(c.existingValue+amount<portfolio.value*minimumPct/100)reasons.push(`After share rounding, the position would be ${((c.existingValue+amount)/portfolio.value*100).toFixed(2)}%; at least ${minimumPct}% is required.`);
  skipped.push({ticker:c.ticker,reason:reasons.join(' '),reasons});continue;}
- allocations.push({researchWarnings:investment.warnings||[],researchPositionCapPct:researchCap,ticker:c.ticker,quantity,amount,price:c.price,currency:c.currency,category:c.category,reason:c.idea.thesis,isNew:c.isNew,sourceUrl:c.sourceUrl,quoteTime:c.quoteTime});remaining-=amount;
+ allocations.push({researchWarnings:investment.warnings||[],researchPositionCapPct:researchCap,ticker:c.ticker,quantity,amount,price:c.price,currency:c.currency,category:c.category,reason:c.idea.thesis,isNew:c.isNew,sourceUrl:c.sourceUrl,quoteTime:c.quoteTime,buyLimit:limit});remaining-=amount;
  if(['Industrials','Commodities'].includes(c.sector))cyclical+=amount;if(c.sector==='Commodities')commodity+=amount;if(c.category==='C')valueCategory+=amount;
  }
  return {budget:available,reserve:Math.max(0,remaining),allocations,skipped,reason:allocations.length?'Entry and addition plans from financial, cash and portfolio rules. Verify the thesis and current execution price before placing orders.':'Retain cash: no supported entry fits the financial, event, market, budget and exposure checks.'};

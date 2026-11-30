@@ -45,7 +45,7 @@ export async function processBuyReviews(env:any,cfg:any,deps:Dependencies){
  const db=env.DB,time=iso();
  await db.prepare("UPDATE qualifying_buy_alerts SET status='expired' WHERE status='pending' AND expires_at<=?").bind(time).run();
  const empirical=env.RULES_BASED_BUYS==='1';
- const report=await db.prepare(empirical?"SELECT as_of,updated_at,recommendations_json FROM rule_reports WHERE id='latest' AND provider='rules'":"SELECT as_of,updated_at,recommendations_json FROM reports WHERE id='latest' AND provider IN ('antigravity','codex-subscription')").first();
+ const report=await db.prepare(empirical?"SELECT as_of,updated_at,recommendations_json FROM rule_reports WHERE id='latest' AND provider='rules'":"SELECT as_of,updated_at,recommendations_json FROM reports WHERE id='latest' AND provider IN ('claude-code','antigravity','codex-subscription')").first();
  if(!report)return;
  // Older, overwritten reports cannot cause delayed notifications about stale opportunities.
  await db.prepare("UPDATE buy_review_runs SET status='superseded' WHERE status='pending' AND (completed_at<>? OR as_of<>?)").bind(report.updated_at,report.as_of).run();

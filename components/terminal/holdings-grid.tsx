@@ -14,7 +14,7 @@ import {
 import { ArrowDown, ArrowUp, LockKeyhole } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { inr, px, pct, qty, tone, symbol } from './format';
-import { GateGlyphs, SignalBadge, Sparkline, ValuePct, WeightBar, Empty } from './ui';
+import { SignalBadge, Sparkline, WeightBar, Empty } from './ui';
 
 declare module '@tanstack/react-table' {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -81,22 +81,14 @@ export function HoldingsGrid({
         meta: { num: true },
       }),
       col.accessor('weight', { header: 'Weight', cell: (c) => <WeightBar weight={c.getValue()} />, meta: { num: true } }),
-      col.accessor('action', { header: 'Next step', cell: (c) => <SignalBadge action={c.getValue()} label={c.getValue()==='Add candidate'?c.row.original.purchaseStep?.label:undefined} title={c.row.original.purchaseStep?.reason}/>, meta: { className: 'hidden md:table-cell' } }),
-      col.display({ id: 'gates', header: 'Gates', cell: ({ row: { original: h } }) => <GateGlyphs scorecard={h.scorecard} />, meta: { className: 'hidden md:table-cell' } }),
-      col.accessor((h) => (h.scorecard?.intrinsic?.value ? h.price / h.scorecard.intrinsic.value : null), {
-        id: 'valuePct',
-        header: 'P / Value',
-        cell: ({ row: { original: h } }) => <ValuePct price={h.price} scorecard={h.scorecard} />,
-        meta: { num: true, className: 'hidden xl:table-cell' },
-        sortUndefined: 'last',
-      }),
+      col.accessor('action', { header: 'Next step', cell: (c) => <SignalBadge action={c.row.original.decision?.group==='attention'?'Review':c.row.original.decision?.group==='buy'?'Buy':'Hold'} label={c.row.original.decision?.label} title={c.row.original.decision?.reason}/>, meta: { className: 'hidden md:table-cell' } }),
       col.display({ id: 'trend', header: '1Y', cell: ({ row: { original: h } }) => <Sparkline points={h.quote?.history || []} />, meta: { className: 'hidden lg:table-cell pr-3' } }),
     ],
     [],
   );
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? holdings.filter((h) => `${h.ticker} ${h.sector} ${h.portfolio} ${h.action} ${h.purchaseStep?.label||''}`.toLowerCase().includes(q)) : holdings;
+    return q ? holdings.filter((h) => `${h.ticker} ${h.sector} ${h.portfolio} ${h.action} ${h.decision?.label||''}`.toLowerCase().includes(q)) : holdings;
   }, [holdings, search]);
   const table = useReactTable({
     data: filtered,
@@ -182,8 +174,7 @@ export function HoldingsGrid({
               <span className="text-right font-mono tabular-nums">{inr(h.value)}</span>
               <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                 <span className="truncate">{h.portfolio}</span>
-                <SignalBadge action={h.action} label={h.action==='Add candidate'?h.purchaseStep?.label:undefined} title={h.purchaseStep?.reason}/>
-                <GateGlyphs scorecard={h.scorecard} />
+                <SignalBadge action={h.decision?.group==='attention'?'Review':h.decision?.group==='buy'?'Buy':'Hold'} label={h.decision?.label} title={h.decision?.reason}/>
               </span>
               <span className={cn('text-right font-mono text-xs tabular-nums', tone(returnPct(h)))}>
                 {pct(returnPct(h))} · {(h.weight ?? 0).toFixed(1)}%

@@ -16,7 +16,7 @@ export function technicalData(ticker:string){return cache.get(ticker,60000,()=>P
 const json=(data:any,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 export async function loadExecutionContext(env:any,snapshot?:any):Promise<any>{
  const snap=snapshot||await dashboard(env);
- const report:any=await env.DB.prepare("SELECT as_of,recommendations_json,new_stock_ideas_json,discovery_json FROM reports WHERE id='latest' AND provider IN ('antigravity','codex-subscription')").first();
+ const report:any=await env.DB.prepare("SELECT as_of,recommendations_json,new_stock_ideas_json,discovery_json FROM reports WHERE id='latest' AND provider IN ('claude-code','antigravity','codex-subscription')").first();
  const rulesBased=rulesMode(env);
  const live=rulesBased?await liveMarket(env,snap.portfolios,report?.discovery_json?JSON.parse(report.discovery_json):null,snap):await(await discoveryHandler(new Request('http://localhost/api/discovery'),env)).json();
  return {snap,report,live,rulesBased};

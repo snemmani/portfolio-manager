@@ -1,6 +1,6 @@
 export {documentPreparationSchema,documentPreparationPrompt} from './document-research';
 import {DOCUMENT_SUMMARY_SCHEMA,documentResearchContext,portableSchema} from './document-research';
-export {primarySource,publicSourceUrl} from './fundamental-contract';
+export {primarySource,publicSourceUrl,researchSourceAllowed} from './fundamental-contract';
 import {FUNDAMENTAL_SCHEMA,validateFundamentals} from './fundamental-contract';
 import {fundamentalCheck,FUNDAMENTAL_POLICY} from './fundamental-policy';
 import { validateIdeas } from './discovery';
