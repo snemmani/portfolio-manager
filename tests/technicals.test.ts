@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {rsiWilder,atrWilder,cleanCandles,technicalSnapshot,pricePlan,longTermStructure} from '../lib/technicals';
+import {rsiWilder,atrWilder,cleanCandles,technicalSnapshot,pricePlan,longTermStructure,profitLock} from '../lib/technicals';
 assert.ok(Math.abs(rsiWilder([44.34,44.09,44.15,43.61,44.33,44.83,45.10,45.42,45.84,46.08,45.89,46.03,45.61,46.28,46.28])!-70.464135)<.0001);
 assert.equal(rsiWilder(Array.from({length:20},()=>100)),50);assert.equal(rsiWilder(Array.from({length:20},(_,i)=>i+1)),100);assert.equal(rsiWilder([1,2]),null);
 const candle=(time:number,close=100,volume=100)=>({time,open:close,high:close+2,low:close-2,close,volume});
@@ -30,6 +30,18 @@ plan=pricePlan(base,{side:'sell',authorized:true,manualExit:true});assert.equal(
 // Long-term structure: a steady 40% rise over a year sets an uptrend and over-extension trim signals.
 const day=86400,rise=Array.from({length:260},(_,i)=>{const c=100*(1+i*0.0035)+(i%7===0?-1.5:0);return {time:start-(260-i)*day,open:c-0.5,high:c+1,low:c-1,close:c,volume:i===259?300000:100000};});
 const st=longTermStructure(cleanCandles(rise),190,2,175,150,Array.from({length:260},(_,i)=>({time:start-(260-i)*day,open:100,high:101,low:99,close:100+i*0.01,volume:1})));
-assert.equal(st.regime,'uptrend');assert.ok(st.extension200Pct!>=25);assert.ok(st.extension.stage>=1);assert.ok([10,20].includes(st.extension.trimPct));assert.ok(st.relativeStrength3m!>0,'Outperforming a flat index');assert.ok(st.swingSupport===null||st.swingSupport<190);
+assert.equal(st.regime,'uptrend');assert.ok(st.extension200Pct!>=25);assert.ok(st.extension.stage>=1);assert.equal(st.extension.trimPct,0,'Overheating arms a trim; it never sells by itself');assert.ok(['armed','trim'].includes(st.profitLock.status));assert.ok(st.relativeStrength3m!>0,'Outperforming a flat index');assert.ok(st.swingSupport===null||st.swingSupport<190);
 const flat=longTermStructure(cleanCandles(rise.map(b=>({...b,open:100,high:101,low:99,close:100,volume:100000}))),100,2,100,100,null);assert.equal(flat.extension.stage,0,'No over-extension, no trim signal');assert.equal(flat.relativeStrength3m,null);
+// Satellite profit lock: overheated arms; the first close below the 50-day average triggers; stale triggers expire.
+{const T0=start-900*day,bar=(i:number,c:number,v=100000)=>({time:T0+i*day,open:c,high:c*1.005,low:c*0.995,close:c,volume:v});
+ const base=Array.from({length:600},(_,i)=>bar(i,100+Math.sin(i/9)*2));                          // two years of range
+ const run=Array.from({length:120},(_,i)=>bar(600+i,100*Math.pow(1.006,i)));                     // ~+105% in 120 days
+ const top=run[run.length-1].close;
+ assert.equal(profitLock(base).status,'none','A sideways chart is never overheated');
+ const armed=profitLock([...base,...run]);assert.equal(armed.status,'armed');assert.ok(armed.armedSignals.length>=2);assert.ok(armed.extensionThreshold!>=25);
+ const fall=Array.from({length:14},(_,i)=>bar(720+i,top*Math.pow(0.975,i+1)));
+ const lock=profitLock([...base,...run,...fall]);assert.equal(lock.status,'trim','Uptrend broken after overheating');assert.ok(lock.breakOn&&lock.armedOn&&lock.breakOn>lock.armedOn);
+ const later=Array.from({length:30},(_,i)=>bar(734+i,fall[fall.length-1].close));
+ assert.notEqual(profitLock([...base,...run,...fall,...later]).status,'trim','A trend-break trigger expires after ten sessions');
+ assert.equal(profitLock(base.slice(0,150)).status,'insufficient');}
 console.log('PASS: Wilder RSI/ATR, flat/rising prices, missing bars, completed-session isolation, VWAP, provider sessions, stale quotes, closed sessions, conditional buy gates, locked positions and manual exit labels.');

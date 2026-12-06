@@ -46,3 +46,15 @@ for(const [report,yahoo,status] of [[0,100,'differs'],[0,-100,'differs'],[0,0,'m
  const c=crossCheck([{period:'2026-03-31',currency:'INR',unitMultiplier:1,revenue:report}],{currency:'INR',rows:[{period:'2026-03-31',revenue:yahoo}]});
  assert.equal(c.rows[0].status,status);if(status==='differs')assert.equal(c.differs,1);
 }
+{
+ // Lenders: gross income in the report vs net revenue at Yahoo is a definition difference, not a data warning.
+ const fin=[{period:'2026-03-31',currency:'INR',unitMultiplier:1,revenue:3121183593000,netIncome:542077028000}];
+ const rows=[{period:'2026-03-31',revenue:2234070000000,netIncome:542077028000}];
+ let c=crossCheck(fin,{currency:'INR',rows,lender:true});
+ assert.equal(c.rows.find(r=>r.metric==='revenue')!.status,'definition');assert.equal(c.differs,0);assert.equal(c.matched,1);assert.match(c.note!,/gross income/);
+ c=crossCheck(fin,{currency:'INR',rows});
+ assert.equal(c.rows.find(r=>r.metric==='revenue')!.status,'differs','Non-lenders keep the revenue warning');
+ c=crossCheck(fin,{currency:'INR',rows:[{...rows[0],netIncome:400000000000}],lender:true});
+ assert.equal(c.rows.find(r=>r.metric==='netIncome')!.status,'differs','Lender profit gaps still warn');
+ console.log('PASS: lender revenue gaps are shown as a definition difference; profit/cash-flow gaps and non-lenders still warn.');
+}

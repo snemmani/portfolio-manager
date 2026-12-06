@@ -1,12 +1,12 @@
 /** News must not depend on an affordable order, an open session or a working FX quote. */
 export function newsTargets(snap:any,live:any){
- const held=snap.holdings.filter((h:any)=>!h.nonDiscretionary&&['Add candidate','Trim','Profit review','Trim review','Exit review'].includes(h.action)).map((h:any)=>h.ticker);
+ const held=snap.holdings.filter((h:any)=>!h.nonDiscretionary&&['Add candidate','Trim','Profit review','Thesis review','Exit review'].includes(h.action)).map((h:any)=>h.ticker);
  const candidates=[...(live.discovery?.candidates||[])].filter((c:any)=>c.status==='eligible'&&c.ticker!=='ORCL').sort((a:any,b:any)=>(Date.parse(live.discovery.events?.[a.ticker]?.checkedAt||'')||0)-(Date.parse(live.discovery.events?.[b.ticker]?.checkedAt||'')||0)||a.ticker.localeCompare(b.ticker));
  return [...new Set<string>([...held,...candidates.map((c:any)=>c.ticker)])].slice(0,200);
 }
 /** Research alternatives independently; actual allocation enforces their combined cash/exposure caps. */
 export function marketTargets(snap:any,live:any){
- const out:any[]=snap.holdings.filter((h:any)=>!h.nonDiscretionary&&['Add candidate','Trim','Profit review','Trim review','Exit review'].includes(h.action)).map((h:any)=>({ticker:h.ticker,portfolio:h.portfolio}));
+ const out:any[]=snap.holdings.filter((h:any)=>!h.nonDiscretionary&&['Add candidate','Trim','Profit review','Thesis review','Exit review'].includes(h.action)).map((h:any)=>({ticker:h.ticker,portfolio:h.portfolio}));
  const unique=new Set(out.map(t=>t.ticker));
  const queues=snap.portfolios.filter((p:any)=>p.complete&&p.cash>0).map((p:any)=>{
   const own=snap.holdings.filter((h:any)=>h.portfolio===p.name);

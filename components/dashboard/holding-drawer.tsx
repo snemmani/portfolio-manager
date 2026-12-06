@@ -1,9 +1,11 @@
 'use client';
+import {RoleTag,NewsVerdict} from './role-news';
 import InlineTradePlan from '../inline-trade-plan';
 import ReturnPotential from '../return-potential';
 import {fundamentalCheck} from '../../lib/fundamental-policy';
 import {purchaseLimit} from '../../lib/buy-ceiling';
 import BuyLimit from '../buy-limit';
+import AiAnalysis from '../research/ai-analysis';
 import {decisionAction} from '../../lib/trade-policy';
 import {holdingReturnPct} from '../../lib/portfolio-values';
 
@@ -41,7 +43,7 @@ export default function HoldingDrawer({ selected, setSelected, showExecution, po
   const checked=context&&!context.unavailable?fundamentalCheck(context,h.ticker,h.price,f.date):null;
   const buyLimit=h.nonDiscretionary?null:h.decision?.buyLimit??purchaseLimit(checked,null,h.buyGate);
   const action=decisionAction(h);
-  const sale=['Trim','Profit review','Exit review','Trim review'].includes(action);
+  const sale=['Trim','Profit review','Exit review'].includes(action);
 
 
   return (
@@ -59,6 +61,7 @@ export default function HoldingDrawer({ selected, setSelected, showExecution, po
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-mono text-lg font-semibold">{symbol(h.ticker)}</h2>
               <SignalBadge action={h.decision?.group==='attention'?'Review':h.decision?.group==='buy'?'Buy':'Hold'} label={h.decision?.label} title={h.decision?.reason}/>
+              <RoleTag role={h.role} locked={h.nonDiscretionary}/>
             </div>
             <div className="mt-0.5 truncate text-xs text-muted-foreground">
               {h.portfolio} · {h.sector} · {h.ticker}
@@ -78,6 +81,8 @@ export default function HoldingDrawer({ selected, setSelected, showExecution, po
 
         <div className="flex-1 overflow-y-auto">
           {h.decision&&<section className="border-b border-line px-4 py-3 text-sm leading-relaxed"><h3 className="font-semibold">{h.decision.label}</h3><p className="mt-1">{h.decision.reason}</p><p className="mt-1 text-xs text-muted-foreground">{h.decision.next}</p></section>}
+
+          <NewsVerdict review={h.newsReview}/>
 
           {/* Position */}
           <dl className="grid grid-cols-2 gap-px border-b border-line bg-line sm:grid-cols-4 [&>div]:bg-background [&>div]:px-4 [&>div]:py-2.5">
@@ -117,6 +122,8 @@ export default function HoldingDrawer({ selected, setSelected, showExecution, po
               Yahoo <ExternalLink className="size-3" />
             </a>
           </div>
+
+          {!h.nonDiscretionary && !h.locked && <AiAnalysis key={h.ticker} ticker={h.ticker} />}
 
           <div className="sticky top-0 z-10 border-b border-line bg-background/95 px-4 py-2 backdrop-blur">
             <Segmented

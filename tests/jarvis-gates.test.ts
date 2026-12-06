@@ -97,7 +97,7 @@ assert.equal(ev.warnings.find(w=>w.id==='dividend')!.weight,0,'Ex-dividend dates
 const reasons:string[]=[],risks:string[]=[];
 assert.equal(holdingDecision({weight:5},screenScorecard({...base,series:levered}),reasons,risks).action,'Watch');
 assert.equal(holdingDecision({weight:5},screenScorecard({...base,series:lowReturn}),[],[]).action,'Hold');
-assert.equal(holdingDecision({weight:5},screenScorecard({...base,series:distressed,marketCap:200}),[],[]).action,'Exit review');
+assert.equal(holdingDecision({weight:5},screenScorecard({...base,series:distressed,marketCap:200}),[],[]).action,'Thesis review','Accounting signals ask for a thesis review, never a sale by themselves');
 assert.equal(holdingDecision({weight:5,recent:true},screenScorecard({...base,series:distressed,marketCap:200}),[],[]).action,'Watch');
 assert.equal(holdingDecision({weight:5},screenScorecard(base),[],[]).action,'Add candidate');
 assert.equal(holdingDecision({weight:16},screenScorecard(base),[],[]).action,'Hold','Inside the 15–17% band: no trim, no additions');

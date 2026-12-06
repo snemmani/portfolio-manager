@@ -17,14 +17,14 @@ assert.equal(summary({...h,action:'Hold'},{state:'reject'}).group,'attention');
 assert.equal(companyDecisionSummary({status:'supported',clear:false}).group,'wait');
 assert.equal(purchaseSummary('retry').label,'Research delayed');
 for(const state of ['missing','running','queued','incomplete','valuation','return','return-pending','return-reconciliation','financial-reconciliation','unavailable','documents','cooldown','events','trade','reject']){
- for(const action of ['Hold','Add candidate','Trim','Exit review','Trim review','Watch']){
+ for(const action of ['Hold','Add candidate','Trim','Exit review','Thesis review','Watch']){
   for(const profit of [false,true])for(const locked of [false,true]){
    const row={...h,action,nonDiscretionary:locked,profitReview:{triggered:profit,gainPct:26,threshold:25,cooldownUntil:'2026-11-17T18:29:59Z'}};
    const d=summary(row,{state});
    assert.equal(d.purchaseReady,false,'Display never authorises an order');
    if(locked)assert.equal(d.label,'Locked');
    else if(action==='Trim')assert.equal(d.label,'Reduce concentration');
-   else if(['Exit review','Trim review'].includes(action))assert.equal(d.label,'Review this holding');
+   else if(['Exit review','Thesis review'].includes(action))assert.equal(d.label,'Review this holding');
    else if(profit){assert.equal(d.label,'Review profit-taking');assert.match(d.next,/17 Nov 2026/);}
    assert(d.label&&d.reason&&d.next);
   }

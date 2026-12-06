@@ -104,6 +104,7 @@ export function CrossCheckSummary({ financials, statements }: { financials: any[
   const cc = crossCheck(financials, statements);
   if (!cc.matched && !cc.differs) return <p className="text-xs text-muted-foreground">{cc.note}</p>;
   const bad = cc.rows.filter((r) => r.status === 'differs');
+  const definition = cc.rows.filter((r) => r.status === 'definition');
   return (
     <div className={'grid gap-1.5 rounded-md border px-3 py-2 text-xs ' + (bad.length ? 'border-loss/40 bg-loss-soft' : 'border-gain/40 bg-gain-soft')}>
       <strong className={'flex items-center gap-1.5 ' + (bad.length ? 'text-loss' : 'text-gain')}>
@@ -121,6 +122,16 @@ export function CrossCheckSummary({ financials, statements }: { financials: any[
           ))}
         </ul>
       )}
+      {definition.length > 0 && (
+        <ul className="grid gap-0.5 font-mono text-muted-foreground">
+          {definition.map((r) => (
+            <li key={r.metric + r.period}>
+              {r.label} {fy(r.period)}: report {money(r.report, cc.currency)} gross, Yahoo {money(r.yahoo, cc.currency)} net · different definition
+            </li>
+          ))}
+        </ul>
+      )}
+      {definition.length > 0 && <small className="text-[11px] text-muted-foreground">{cc.note}</small>}
       <small className="text-[11px] text-muted-foreground">
         The multi-year checks use Yahoo's figures. A difference can mean a restatement, consolidated vs standalone
         figures, or bad data; it is a prompt to look, not a failed check.
@@ -133,6 +144,9 @@ export function CrossCheckSummary({ financials, statements }: { financials: any[
  * Yahoo statement rows for a ticker, loaded only when asked: from holdings first, then
  * screened candidates. Used where the page does not already carry the scorecard.
  */
+/** Yahoo statements plus the business-model lender flag the cross-check needs. */
+export const statementsOf = (sc: any) => (sc?.statements ? { ...sc.statements, lender: sc.businessModel?.lender === true } : undefined);
+
 function useStatements(ticker: string | undefined, enabled: boolean) {
   const holdings = useApi('/api/portfolio', { enabled, interval: 0, staleTime: 300000, timeout: 90000 });
   const held = ((holdings.data as any)?.holdings || []).find((h: any) => h.ticker === ticker && h.scorecard?.statements);
@@ -142,9 +156,9 @@ function useStatements(ticker: string | undefined, enabled: boolean) {
     staleTime: 300000,
     timeout: 90000,
   });
-  if (held) return held.scorecard.statements;
+  if (held) return statementsOf(held.scorecard);
   const c = ((discovery.data as any)?.discovery?.candidates || []).find((c: any) => c.ticker === ticker);
-  return c?.scorecard?.statements;
+  return statementsOf(c?.scorecard);
 }
 
 /** Full evidence pack for one report. `report` is the /summary payload (meta + summary + summaryAttempt). */
@@ -306,10 +320,10 @@ export function ReportEvidence({ ticker, scorecard, compact = false }: { ticker:
   ) : !s ? (
     <ReportCard report={r} />
   ) : full ? (
-    <ReportCard report={r} statements={scorecard?.statements} onClose={() => setFull(false)} />
+    <ReportCard report={r} statements={statementsOf(scorecard)} onClose={() => setFull(false)} />
   ) : (
     <>
-      {s.financials?.length > 0 && <CrossCheckSummary financials={s.financials} statements={scorecard?.statements} />}
+      {s.financials?.length > 0 && <CrossCheckSummary financials={s.financials} statements={statementsOf(scorecard)} />}
       {auditor && (
         <p className="text-xs">
           <span className="mr-1.5 inline-block rounded-full border border-line bg-raised px-1.5 font-mono text-[10px] font-semibold text-muted-foreground">p. {auditor.page}</span> <strong>Auditor:</strong> {auditor.note}

@@ -26,3 +26,13 @@ const queueNow=Date.now(),work=[
 const preview=campaignSummary({id:'test',work_json:JSON.stringify(work),enabled:1});
 assert.deepEqual(preview.next,['NEW','RETRY']);assert.deepEqual(preview.queue.map((w:any)=>w.ticker),campaignQueue(work,queueNow).map((w:any)=>w.ticker));
 assert.match(preview.queue[0].reason,/Untouched.*Cash conversion/);assert.match(preview.queue[1].reason,/24-hour/);
+
+// A supported case blocked only by a review that predates the current checks is refreshed before untouched candidates.
+{const now=Date.now(),work=[
+ {ticker:'NEW',state:'pending',attempts:0,totalAttempts:0,researchScore:90},
+ {ticker:'OLDCASE',state:'pending',attempts:0,totalAttempts:1,researchScore:10,refresh:true},
+ {ticker:'REOPEN',state:'pending',attempts:0,totalAttempts:1,researchScore:95},
+ {ticker:'RETRY',state:'failed',attempts:1,totalAttempts:1,refresh:true,lastAttemptAt:new Date(now-86400001).toISOString()},
+];
+ assert.deepEqual(campaignQueue(work,now).map((w:any)=>w.ticker),['OLDCASE','NEW','REOPEN','RETRY'],'Refresh first among pending; failed refreshes still wait behind pending work');
+ assert.match(campaignSummary({id:'t',work_json:JSON.stringify(work),enabled:1}).queue[0].reason,/Supported case to refresh/);}

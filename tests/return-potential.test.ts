@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {RETURN_POLICY,returnPotential,codeFutureValue,hurdleFor} from '../lib/return-potential';
+import {RETURN_POLICY,CODE_MODEL_ROLE,returnPotential,codeFutureValue,codeImpliedExitPe,hurdleFor} from '../lib/return-potential';
 import {fundamentalCheck,FUNDAMENTAL_POLICY} from '../lib/fundamental-policy';
 import {buyCeiling} from '../lib/buy-ceiling';
 import {validateFundamentals} from '../lib/fundamental-contract';
@@ -19,12 +19,25 @@ const noProof=structuredClone(r);noProof.sources=[];assert(!returnPotential(100,
 assert(!returnPotential(100,null,r,'USD',at).known);
 const expired={...r,expiresAt:new Date(at-1).toISOString()};assert(!returnPotential(100,null,expired,'INR',at).known);
 const later=returnPotential(100,null,r,'INR',at+86400000);assert.equal(later.scenarios[1].targetDate,returnPotential(100,null,r,'INR',at).scenarios[1].targetDate,'A research target date never resets as time passes');
-const both=returnPotential(50,flat,bindReturnBasis(research(1e8,1e8),flat),'INR');assert(Math.abs(both.scenarios[1].targetValue!-100)<1e-8,'A researched bull-like target cannot inflate a reliable code scenario');
+const plausible={...flat,inputs:{...flat.inputs,discountPct:2.5}};// a 40x formula model
+{// Advisory formula valuation (CODE_MODEL_ROLE): it is reported when more cautious but never replaces the researched forecast.
+ const lower=returnPotential(50,flat,bindReturnBasis(research(1e8,1e8),flat),'INR');
+ assert.equal(CODE_MODEL_ROLE,'advisory');
+ assert(Math.abs(lower.scenarios[1].targetValue!-1e8)<1e-6,'The reconciled research target applies; the formula value is a cross-check');
+ assert.equal(lower.codeCrossCheck?.applied,false);assert.equal(lower.codeCrossCheck?.moreCautious,true);assert(Math.abs(lower.codeCrossCheck!.impliedExitPe!-10)<1e-9);
+ assert.match(lower.scenarios[1].basis!,/^Reconciled research base case/);assert.match(lower.reason,/formula valuation is more cautious.*10× exit P\/E vs a 60× historical median.*not applied/);
+ const rich={...flat,value:1000},higher=returnPotential(50,rich,bindReturnBasis(research(),rich),'INR');assert.equal(higher.codeCrossCheck?.moreCautious,false,'No warning when the formula is not more cautious');assert.doesNotMatch(higher.reason,/more cautious/);
+ {const capped=bindReturnBasis(research(1e8,1e8),flat);capped.valuation.returnProjection.year5Eps=1e8/120;const c=returnPotential(50,flat,capped,'INR');if(c.known){assert(c.peCapped,'The exit-P/E cap still applies');assert(c.scenarios[1].targetValue!<1e8);}}
+ assert.equal(codeImpliedExitPe({...flat,inputs:{...flat.inputs,bookPerShare:50,roePct:15,growthPct:5}},5),null,'Book-value (lender) models have no P/E');
+ assert.equal(codeImpliedExitPe({...flat,value:8000,currency:'USD'},5),codeImpliedExitPe(flat,5),'The implied multiple ignores currency conversion of the value');assert(Math.abs(codeImpliedExitPe(plausible,5)!-40)<1e-9);
+ const unrollable={...flat,inputs:{...flat.inputs,terminalGrowthPct:10}};assert.equal(returnPotential(50,unrollable,bindReturnBasis(research(),unrollable),'INR').codeUnsupported,false,'An unrollable advisory model no longer blocks a researched forecast');
+}
 const bank={value:200,currency:'INR',inputs:{bookPerShare:100,roePct:20,growthPct:5,discountPct:12}};assert(Math.abs(codeFutureValue(bank,5)!-200*Math.pow(1.05,5))<1e-9);
 for(let i=1;i<=6000;i++){
- const value=10+i/7,price=1+i/20,model={...flat,value},x=returnPotential(price,model,bindReturnBasis(research(1e12,1e12),model),'INR'),usdModel={...model,value:value*80,currency:'USD'},usdReview=research(8e13,8e13);usdReview.valuation.currency='USD';usdReview.valuation.returnProjection.valuationBasis.currency='USD';const usd=returnPotential(price*80,usdModel,bindReturnBasis(usdReview,usdModel),'USD');
- assert(Math.abs(x.scenarios[1].cagr!-usd.scenarios[1].cagr!)<1e-10);assert.equal(x.passes,value>=price*Math.pow(1.15,5));
- const capped=buyCeiling(10000,model,x.ceiling);assert(capped.ceiling!<=model.value&&capped.ceiling!<=x.ceiling!);if(capped.ceiling!>0)assert(returnPotential(capped.ceiling,model,bindReturnBasis(research(1e12,1e12),model),'INR').passes,'The advertised entry ceiling must itself meet 15%');
+ // The researched five-year target decides; FX conversion never changes the outcome; the advertised ceiling itself qualifies.
+ const value=10+i/7,price=1+i/20,model={...plausible,value},x=returnPotential(price,model,bindReturnBasis(research(value,value),model),'INR'),usdModel={...model,value:value*80,currency:'USD'},usdReview=research(value*80,value*80);usdReview.valuation.currency='USD';usdReview.valuation.returnProjection.valuationBasis.currency='USD';const usd=returnPotential(price*80,usdModel,bindReturnBasis(usdReview,usdModel),'USD');
+ assert(Math.abs(x.scenarios[1].cagr!-usd.scenarios[1].cagr!)<1e-10);assert.equal(x.passes,value>=price*Math.pow(1.15,5)*(1-1e-12));
+ const capped=buyCeiling(10000,model,x.ceiling);assert(capped.ceiling!<=x.ceiling!);assert.equal(capped.codeBinding,false);if(capped.ceiling!>0)assert(returnPotential(capped.ceiling,model,bindReturnBasis(research(value,value),model),'INR').passes,'The advertised entry ceiling must itself meet 15%');
 }
 // Independently verify the rolled model's present-value identity, including the unspent growth fade.
 const model={value:1,inputs:{earningsPerShare:1,startGrowthPct:15,terminalGrowthPct:5,discountPct:12,rocePct:30}},cash:number[]=[];let e=1,pv=0;

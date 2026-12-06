@@ -75,10 +75,20 @@ export function financialAssumptionReview(review:any,lender=false,observed:any=n
  const blockers:string[]=[],warnings:string[]=[],fail=(s:string)=>blockers.push(s),warn=(s:string)=>warnings.push(s);
  const sources=review.sources||[],researched=Date.parse(review.researchedAt||new Date().toISOString());
  const cited=(e:any,primaryOnly:boolean)=>Array.isArray(e.sourceIds)&&e.sourceIds.length>0&&e.sourceIds.every((id:any)=>sources.some((s:any)=>s.id===id&&s.reachable&&(!primaryOnly||s.primary||s.uploaded&&s.identityMatched)));
- const evidence=(e:any,{primaryOnly=true}={})=>{const end=e?periodEnd(e.period,true):null;return !!e&&['standalone','consolidated'].includes(e.scope)&&end!==null&&Date.parse(end)<=researched&&text(e.definition)&&text(e.locator)&&cited(e,primaryOnly);};
+ // Substance blocks (no reachable source, a future period, or figures from a clearly different year); presentation
+ // (date written as text, scope label, short definition or page locator) is a warning the reader can check.
+ const DAY=86400000;
+ // At least one reachable (primary, where required) source must support the figure and every cited ID must exist;
+ // an additional weaker or unreachable citation is flagged rather than discarding the supported figure.
+ const strong=(id:any,primaryOnly:boolean)=>sources.some((s:any)=>s.id===id&&s.reachable&&(!primaryOnly||s.primary||s.uploaded&&s.identityMatched));
+ const sourced=(e:any,primaryOnly:boolean)=>{if(!e||!Array.isArray(e.sourceIds)||!e.sourceIds.length||!e.sourceIds.every((id:any)=>sources.some((s:any)=>s.id===id))||!e.sourceIds.some((id:any)=>strong(id,primaryOnly)))return false;if(!cited(e,primaryOnly))warn(`Some sources cited for ${e===a.evidence?'reported earnings':e===a.multipleEvidence?'the historical P/E':'a lender ratio'} are unreachable or secondary; the figure rests on the remaining ${primaryOnly?'primary filing':'source'}.`);return true;};
+ const presentation=(e:any,what:string)=>{if(!e)return;const end=periodEnd(e.period,true),gaps=[...(!['standalone','consolidated'].includes(e.scope)?['entity scope']:[]),...(end===null?['an ISO period']:[]),...(!text(e.definition)?['a metric definition']:[]),...(!text(e.locator)?['a page or table locator']:[])];if(gaps.length)warn(`${what} evidence lacks ${gaps.join(', ')}; check the cited source directly.`);};
+ const futurePeriod=(e:any)=>{const end=e?periodEnd(e.period,true):null;return end!==null&&Date.parse(end)>researched;};
+ const wrongYear=(e:any,target:any)=>{const end=e?periodEnd(e.period,true):null;return end!==null&&typeof target==='string'&&isoDate(target)&&Math.abs(Date.parse(end)-Date.parse(target))>60*DAY;};
 
  // Reported figures come from the filings (primary sources). A fiscal year may be written as its end date or as "start to end".
- if(!evidence(a.evidence)||!samePeriod(periodEnd(a.evidence.period,true),review.statementPeriod))fail('Financial inputs need a current reporting period, entity scope, metric definitions and precise primary-source references.');
+ if(!sourced(a.evidence,true)||futurePeriod(a.evidence)||wrongYear(a.evidence,review.statementPeriod))fail('Financial inputs need a current reporting period, entity scope, metric definitions and precise primary-source references.');
+ else{presentation(a.evidence,'Reported-earnings');if(periodEnd(a.evidence.period,true)!==null&&!samePeriod(periodEnd(a.evidence.period,true),review.statementPeriod))warn('Reported earnings are dated slightly differently from the latest statements; check the fiscal year-end.');}
  if(!positive(a.reportedEps)||!finite(a.normalizationPerShare)||!positive(a.normalizedEps)||!close(a.reportedEps+a.normalizationPerShare,a.normalizedEps)||p&&!close(a.normalizedEps,p.epsNow))fail('Reported EPS, normalization adjustments and forecast starting EPS do not reconcile.');
  if(a.normalizationPerShare!==0&&!text(a.normalizationReason))fail('Explain and source the per-share earnings normalization adjustment.');
  if(positive(observed?.eps)&&positive(a.reportedEps)&&relGap(a.reportedEps,observed.eps)>CROSS_CHECK.relative)warn(`Reported EPS ${a.reportedEps} differs from the statement-derived ${+observed.eps.toFixed(2)} by ${pct(relGap(a.reportedEps,observed.eps))}. Statement-derived EPS uses total net income and current shares; check owners' profit, scope and share basis.`);
@@ -89,7 +99,8 @@ export function financialAssumptionReview(review:any,lender=false,observed:any=n
  if(!finite(a.payoutRatio)||a.payoutRatio<0||a.payoutRatio>1||!close(a.normalizedEps*a.payoutRatio,p.dividendPerShare))fail('Dividend per share does not reconcile with normalized EPS and the stated payout ratio.');
  if(!positive(p.exitPe)||!close(p.year5Eps*p.exitPe,p.year5Value))fail('The researched five-year target must reconcile with projected EPS and the proposed exit P/E before applying the conservative cap.');
  // Historical P/E is a market statistic: issuers do not publish it, so reputable data providers are acceptable and a lookback range is expected.
- if(!evidence(a.multipleEvidence,{primaryOnly:false})||!positive(a.historicalMedianPe)||!close(a.historicalMedianPe,p.historicalMedianPe))fail('Historical P/E needs a sourced lookback (YYYY-MM-DD to YYYY-MM-DD), definition, calculation locator and matching value.');
+ if(!sourced(a.multipleEvidence,false)||futurePeriod(a.multipleEvidence)||!positive(a.historicalMedianPe)||!close(a.historicalMedianPe,p.historicalMedianPe))fail('Historical P/E needs a sourced lookback (YYYY-MM-DD to YYYY-MM-DD), definition, calculation locator and matching value.');
+ else presentation(a.multipleEvidence,'Historical P/E');
 
  if(lender){
   const b=a.lender;
@@ -107,9 +118,9 @@ export function financialAssumptionReview(review:any,lender=false,observed:any=n
   if(!positive(b.exitPb)||!close(b.bookPerShare*Math.pow(1+b.bookGrowth,5)*b.exitPb,p.year5Value))fail('The P/B target and EPS × P/E target must describe the same researched scenario.');
   if(positive(observed?.bookPerShare)&&positive(b.bookPerShare)&&relGap(b.bookPerShare,observed.bookPerShare)>CROSS_CHECK.relative)warn(`Owner book per share ${b.bookPerShare} differs from the statement-derived ${+observed.bookPerShare.toFixed(2)} by ${pct(relGap(b.bookPerShare,observed.bookPerShare))}. Statement equity can include minority interests or use a different share basis.`);
   if(finite(observed?.roe)&&positive(b.roe)&&Math.abs(b.roe-observed.roe/100)>CROSS_CHECK.rate)warn(`ROE ${pct(b.roe)} differs from the statement ROE on average equity (${pct(observed.roe/100)}).`);
-  for(const key of ['capital','assetQuality']){const m=b[key];if(!evidence(m)||!finite(m.value)||!finite(m.secondaryValue)||m.value<0||m.value>100||m.secondaryValue<0||m.secondaryValue>m.value)fail(`Lender ${key} needs internally consistent ratios, dates, scope and primary evidence.`);}
-  if(b.capital?.scope!==b.assetQuality?.scope)fail('Capital and asset-quality ratios use different entity scopes; provide a consistent standalone or consolidated assessment.');
-  if(periodEnd(b.capital?.period,true)!==periodEnd(b.assetQuality?.period,true))fail('Capital and asset-quality ratios must use the same reporting period.');
+  for(const key of ['capital','assetQuality']){const m=b[key];presentation(m,key==='capital'?'Capital ratio':'Asset-quality');if(!sourced(m,true)||futurePeriod(m)||!finite(m.value)||!finite(m.secondaryValue)||m.value<0||m.value>100||m.secondaryValue<0||m.secondaryValue>m.value)fail(`Lender ${key} needs internally consistent ratios, dates, scope and primary evidence.`);}
+  if(b.capital?.scope!==b.assetQuality?.scope)warn('Capital and asset-quality ratios use different entity scopes; compare them with care.');
+  if(periodEnd(b.capital?.period,true)!==periodEnd(b.assetQuality?.period,true))warn('Capital and asset-quality ratios are from different reporting dates.');
  }
  return {blockers:[...new Set(blockers)],warnings:[...new Set(warnings)]};
 }

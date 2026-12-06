@@ -22,5 +22,6 @@ export async function researchStatus(env:any){
  const runs=rows.results.map(display);let current=runs.find((r:any)=>r.id===job?.run_id)||null;
  if(!current&&job&&job.status!=='idle')current=display({...job,id:null,phase:job.status,scope_json:'[]',events_json:'[]',searches:null,document_reads:null});
  const online=!!runner?.heartbeat_at&&Date.now()-Date.parse(runner.heartbeat_at)<120000;
- return {asOf:time,campaigns:await campaignsStatus(env),current:current?{...current,retryAfter:job?.lease_until||null}:null,history:runs.filter((r:any)=>r.id!==current?.id).map(({events,...r}:any)=>r),runner:{...runner,last_error:runner?.last_error?safeResearchError(runner.last_error):null,online},lastReport:report,schedule:researchSchedule(settings?.enabled!==0,job?.last_auto_slot),enabled:settings?.enabled!==0,provider:'claude-code'};
+ let pendingRequests:any[]=[];try{pendingRequests=((await env.DB.prepare("SELECT ticker,created_at FROM research_requests WHERE status='pending' ORDER BY created_at LIMIT 50").all()).results||[]).map((r:any)=>({ticker:r.ticker,createdAt:r.created_at}));}catch{}
+ return {asOf:time,pendingRequests,campaigns:await campaignsStatus(env),current:current?{...current,retryAfter:job?.lease_until||null}:null,history:runs.filter((r:any)=>r.id!==current?.id).map(({events,...r}:any)=>r),runner:{...runner,last_error:runner?.last_error?safeResearchError(runner.last_error):null,online},lastReport:report,schedule:researchSchedule(settings?.enabled!==0,job?.last_auto_slot),enabled:settings?.enabled!==0,provider:'claude-code'};
 }

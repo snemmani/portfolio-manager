@@ -49,7 +49,7 @@ const candidates=[
  candidate('BUY.NS'),candidate('EXPENSIVE.NS',120),candidate('MISSING.NS'),candidate('CONFLICT.NS'),
  candidate('STALESCREEN.NS',100,-7),{...candidate('FAILEDQUOTE.NS'),stale:true},candidate('HURDLE.NS'),
 ];
-const holdings=[holding('KEEP.NS',108),holding('PROFIT.NS',126),{...holding('LOCKED.NS',100,'Locked'),nonDiscretionary:true}];
+const holdings=[holding('KEEP.NS',108),holding('PROFIT.NS',226),{...holding('LOCKED.NS',100,'Locked'),nonDiscretionary:true}];
 const seed={asOf:iso(),portfolios:[{name:'Test',cash:10000,value:100000,complete:true,holdings}],holdings,
  tradeHistory:[],totals:{value:100000},fx:90};
 const snap=decorateTrades(seed,DEFAULT_TRADE_POLICY);
@@ -127,18 +127,20 @@ try{
 }finally{RETURN_POLICY.hurdles.INR=liveHurdle;}
 
 const h=holdingRows.find((h:any)=>h.ticker==='PROFIT.NS');
-assert.equal(decorateTrades({...seed,holdings:[holding('PROFIT.NS',124)]},DEFAULT_TRADE_POLICY).holdings[0].profitReview.triggered,false);
+assert.equal(decorateTrades({...seed,holdings:[holding('PROFIT.NS',199)]},DEFAULT_TRADE_POLICY).holdings[0].profitReview.triggered,false);
 assert.equal(h.decision.label,'Review profit-taking');
-assert.match(h.decision.reason,/26\.0%/);
+assert.match(h.decision.reason,/126\.0%/);
 const sell=(technical:any,ctx=frame,ticker='PROFIT.NS',intent='profit')=>
  executionFromContext(ctx,technical,{ticker,portfolio:p.name,intent});
-assert.equal(sell(tech(126)).plan.canDraft,false);
-const extended={...tech(126),extension:{stage:1,signals:['Synthetic extension'],trimPct:10}};
-assert.equal(sell(extended).plan.canDraft,false,'Extension still needs owner approval.');
-assert.equal(sell(extended).saleAssessment.impact.grossPnl,52,'Two shares at 126 against FIFO cost of 100.');
+assert.equal(sell(tech(226)).plan.canDraft,false,'No profit-lock data: no sale.');
+assert.equal(sell({...tech(226),profitLock:{status:'armed',armedOn:'2026-11-20',armedSignals:['Synthetic overheating'],breakOn:null}}).saleAssessment.reviewable,false,'Armed but the uptrend has not broken: keep holding.');
+const extended={...tech(226),profitLock:{status:'trim',armedOn:'2026-11-20',breakOn:'2026-11-27',armedSignals:['Synthetic overheating']}};
+assert.equal(sell(extended).plan.canDraft,false,'The trend-break trim still needs owner approval.');
+assert.equal(sell(extended).saleAssessment.reviewable,true);
+assert.equal(sell(extended).saleAssessment.impact.grossPnl,630,'Five shares (25%) at 226 against FIFO cost of 100.');
 const approved={...frame,snap:{...snap,holdings:snap.holdings.map((s:any)=>s.ticker===h.ticker?{...s,profitReview:{...s.profitReview,approved:true}}:s)}};
 assert.equal(sell(extended,approved).plan.canDraft,true);
-assert.equal(sell(extended,approved).plan.quantity,2);
+assert.equal(sell(extended,approved).plan.quantity,5);
 assert.equal(sell({...extended,fresh:false},approved).plan.canDraft,false);
 assert.equal(sell(tech(100),frame,'LOCKED.NS','exit').plan.canDraft,false);
 

@@ -13,18 +13,18 @@ globalThis.fetch=async url=>{const u=String(url);if(u.includes('openai.com')){ai
 const request=()=>new Request('http://localhost/api/execution?ticker=AAA.NS&portfolio=Test');
 const post=(b,origin='http://localhost')=>tradeHandler(new Request('http://localhost/api/trades',{method:'POST',headers:{Origin:origin},body:JSON.stringify(b)}),env);
 const data=()=>executionHandler(request(),env).then(r=>r.json());
-let d=await data();assert.equal(d.plan.side,'sell');assert.equal(d.plan.authorized,false);assert.equal(d.saleAssessment.impact.grossPnl,70,'One over-extension signal stages a 10% trim');assert.equal(d.saleAssessment.reviewable,false,'No event coverage means no profit approval');
-assert(d.saleAssessment.checks.some(s=>s.includes('Profit-taking approval waits for a fresh check')));assert(d.saleAssessment.checks.some(s=>s.includes('company investment review is required')));assert(!d.saleAssessment.checks.some(s=>s.includes('Buying waits')||s.includes('propose buying')),'Sale blockers must describe profit-taking approval');
+// The live policy (+100%) does not open a profit review at +87.5%; these API checks use a +25% first tranche.
+let policy=(await(await tradeHandler(new Request('http://localhost/api/trades'),env)).json()).policy;assert.equal(policy.gainThresholdPct,100);
+let d=await data();assert.notEqual(d.plan.side,'sell','+87.5% is below the live +100% profit lock');
+assert.equal((await post({operation:'settings',policy:{...policy,gainThresholdPct:25}})).status,200);policy={...policy,gainThresholdPct:25};
+d=await data();assert.equal(d.plan.side,'sell');assert.equal(d.plan.authorized,false);assert.equal(d.saleAssessment.reviewable,false,'Seventy days of prices cannot show an overheated chart');assert(d.saleAssessment.checks.some(s=>s.includes('Five years of daily prices')));assert.equal(d.saleAssessment.impact.grossPnl,140,'25% of ten shares (two) at 150 against FIFO cost of 80');
+assert(d.saleAssessment.reasons.some(s=>s.includes('no current company review')),'A missing company review is a note, not a profit-lock blocker');
+assert(!d.saleAssessment.checks.some(s=>s.includes('Buying waits')||s.includes('propose buying')),'Sale blockers must describe profit-taking approval');
 assert.equal((await post({operation:'settings'},'https://evil.example')).status,403);assert.equal((await post({operation:'settings',policy:{gainThresholdPct:Infinity}})).status,400);
 sql.prepare("UPDATE market_state SET events_json=? WHERE id='local'").run(JSON.stringify({'AAA.NS':{ok:true,checkedAt:new Date().toISOString(),issues:[],fingerprint:'clear'}}));
-d=await data();assert(!d.saleAssessment.reviewable,'Profit-taking requires a reviewed business outlook');const company=storedFundamental('AAA.NS','INR',1e9,(await dashboard(env)).holdings[0].scorecard.intrinsic);sql.prepare('INSERT INTO fundamental_reviews(ticker,data_json,researched_at) VALUES(?,?,?)').run(company.ticker,JSON.stringify(company),company.researchedAt);
-d=await data();assert(d.saleAssessment.reviewable);assert(!d.plan.authorized);const profitToken=d.saleAssessment.reviewToken;
+const company=storedFundamental('AAA.NS','INR',1e9,(await dashboard(env)).holdings[0].scorecard.intrinsic);sql.prepare('INSERT INTO fundamental_reviews(ticker,data_json,researched_at) VALUES(?,?,?)').run(company.ticker,JSON.stringify(company),company.researchedAt);
 assert.equal((await post({operation:'review_profit',ticker:'AAA.NS',portfolio:'Test',confirmed:true,fingerprint:'wrong'})).status,409);
-assert.equal((await post({operation:'review_profit',ticker:'AAA.NS',portfolio:'Test',confirmed:true,fingerprint:profitToken})).status,200);
-d=await data();assert.equal(d.plan.authorized,true);assert.equal(d.plan.canDraft,true);assert.equal(d.plan.quantity,1,'Staged 10% profit trim of the holding');
-let policy=(await(await tradeHandler(new Request('http://localhost/api/trades'),env)).json()).policy;
-assert.equal((await post({operation:'settings',policy:{...policy,trimPct:30}})).status,200);d=await data();assert(!d.plan.authorized,'Changing settings invalidates the old approval');
-await post({operation:'settings',policy});
+d=await data();assert.equal(d.plan.authorized,false,'No trend-break trigger: no approved profit sale');
 const sale=(qty,date)=>({Id:3,Ticker:'AAA.NS',Portfolio:'Test',Date:date,TransactionType:'Sell',NoOfShares:qty,CostPerShare:180});
 sales=[sale(2,new Date(Date.now()-86400000).toISOString().slice(0,10))];invalidateDashboard();let snap=await dashboard(env);assert.equal(snap.reentries[0].status,'cooldown');d=await data();assert(!d.plan.authorized);
 assert(snap.holdings[0].profitReview.triggered,'A recorded sale must not hide the threshold review');

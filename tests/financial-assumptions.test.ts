@@ -26,19 +26,32 @@ assert(fundamentalCheck(policy(r),'PFC.NS',50).clear);
 {const legacy:any={...structuredClone(r),decision:'incomplete',blockingReasons:['Historical P/E needs a sourced lookback definition, calculation locator and matching value.','Opening-book ROE, retained earnings, other equity movements and forecast book/EPS growth do not reconcile.'],gaps:['Historical P/E needs a sourced lookback definition, calculation locator and matching value.']};delete legacy.financialAssumptionWarnings;
  const m=withCurrentBridge(legacy);assert.equal(m.decision,'supported');assert.deepEqual(m.blockingReasons,[]);assert.equal(m.supersededBridgeBlockers.length,2);assert.deepEqual(withCurrentBridge(m),m,'idempotent');
  assert(fundamentalCheck(policy(m),'PFC.NS',50).clear,'Numbers that pass the standard bridge are no longer blocked');
- const broken=structuredClone(legacy);broken.financialAssumptions.multipleEvidence.period='5-year lookback (FY2022-FY2026)';
+ const prose=structuredClone(legacy);prose.financialAssumptions.multipleEvidence.period='5-year lookback (FY2022-FY2026)';
+ assert(fundamentalCheck(policy(withCurrentBridge(prose)),'PFC.NS',50).clear,'A prose lookback is a presentation warning, not a purchase block');
+ assert(financialAssumptionReview(withCurrentBridge(prose),true).warnings.some(w=>/Historical P\/E evidence lacks an ISO period/.test(w)),'The prose period is still flagged to the reader');
+ const broken=structuredClone(legacy);broken.financialAssumptions.historicalMedianPe=broken.financialAssumptions.historicalMedianPe*1.5;
  assert.equal(fundamentalCheck(policy(withCurrentBridge(broken)),'PFC.NS',50).status,'financial-reconciliation','A real current-bridge failure still blocks with the current message');
+ const unsourced=structuredClone(legacy);unsourced.financialAssumptions.multipleEvidence.sourceIds=['NOT_A_SOURCE'];
+ assert.equal(fundamentalCheck(policy(withCurrentBridge(unsourced)),'PFC.NS',50).status,'financial-reconciliation','An unsourced historical P/E still blocks');
  const mixed=withCurrentBridge({...legacy,blockingReasons:[...legacy.blockingReasons,'Recent company results from a primary source are required.']});assert.equal(mixed.decision,'incomplete');assert.deepEqual(mixed.blockingReasons,['Recent company results from a primary source are required.']);
  const current={...structuredClone(legacy),financialAssumptionWarnings:[]};assert.equal(withCurrentBridge(current),current,'Current-bridge reviews are untouched');}
+// Presentation gaps warn the reader but do not block a purchase.
+{// One extra weak citation beside a reachable primary filing warns; a figure resting only on weak or invented sources blocks.
+ const extra=structuredClone(r);extra.sources=[...extra.sources,{id:'NEWS',url:'https://news.example/x',reachable:false,primary:false}];extra.financialAssumptions.evidence.sourceIds=[...extra.financialAssumptions.evidence.sourceIds,'NEWS'];
+ assert.deepEqual(financialAssumptionIssues(extra,true),[]);assert(financialAssumptionReview(extra,true).warnings.some(w=>/reported earnings are unreachable or secondary/.test(w)));
+ const only=structuredClone(extra);only.financialAssumptions.evidence.sourceIds=['NEWS'];assert(financialAssumptionIssues(only,true).length>0,'weak-only evidence blocks');
+ const invented=structuredClone(r);invented.financialAssumptions.evidence.sourceIds=[...invented.financialAssumptions.evidence.sourceIds,'GHOST'];assert(financialAssumptionIssues(invented,true).length>0,'an invented source ID blocks');
+}
+for(const mutate of [(x:any)=>x.financialAssumptions.lender.assetQuality.scope='standalone',(x:any)=>x.financialAssumptions.multipleEvidence.locator='']){
+ const soft=structuredClone(r);mutate(soft);assert.deepEqual(financialAssumptionIssues(soft,true),[],'presentation is not a blocker');assert(financialAssumptionReview(soft,true).warnings.length>0,'presentation gaps are still shown');
+}
 for(const mutate of [
  (x:any)=>delete x.financialAssumptions,
  (x:any)=>x.financialAssumptions.payoutRatio=.35,
  (x:any)=>x.financialAssumptions.earningsGrowth=.11,
  (x:any)=>x.financialAssumptions.lender.bookGrowth=.11,
- (x:any)=>x.financialAssumptions.lender.assetQuality.scope='standalone',
  (x:any)=>x.financialAssumptions.lender.capital.secondaryValue=30,
  (x:any)=>x.financialAssumptions.lender.capital.sourceIds=['invented'],
- (x:any)=>x.financialAssumptions.multipleEvidence.locator='',
  (x:any)=>x.financialAssumptions.reportedEps=21,
  (x:any)=>x.financialAssumptions.lender.exitPb=2,
  (x:any)=>x.valuation.returnProjection.year5Value*=1.1,
@@ -57,7 +70,7 @@ assert.deepEqual(financialAssumptionReview(r,true,{eps:19,bookPerShare:100}),{bl
 assert.equal(periodEnd('2021-03-31 to 2026-03-31',true),'2026-03-31');assert.equal(periodEnd('2021-03-31 to 2026-03-31'),null);
 for(const bad of ['5-year lookback (FY2022-FY2026)','2026-03-31 to 2021-03-31','2021-02-30 to 2026-03-31'])assert.equal(periodEnd(bad,true),null,bad);
 {const x=structuredClone(r);x.financialAssumptions.multipleEvidence.period='2021-03-31 to 2026-03-31';assert.deepEqual(financialAssumptionIssues(x,true),[]);
- x.financialAssumptions.multipleEvidence.period='5-year lookback (FY2022-FY2026)';assert(financialAssumptionIssues(x,true).some(m=>m.includes('Historical P/E')));}
+ x.financialAssumptions.multipleEvidence.period='5-year lookback (FY2022-FY2026)';assert.deepEqual(financialAssumptionIssues(x,true),[],'A prose lookback is not a blocker');assert(financialAssumptionReview(x,true).warnings.some(m=>m.includes('Historical P/E')),'but it is shown as a warning');}
 // A large "other equity" plug is flagged even when the arithmetic closes.
 {const x=structuredClone(r),b=x.financialAssumptions.lender;b.otherBookGrowth=-.06;b.otherBookGrowthReason='Sourced OCI and dividend-distribution adjustment.';b.bookGrowth=b.roe*(1-x.financialAssumptions.payoutRatio)-.06;
  assert(financialAssumptionReview(x,true).warnings.some(w=>w.includes('balancing figure')));}
@@ -72,7 +85,7 @@ const {codeModelKey}=await import('../lib/return-basis.mjs');
 r.valuation.returnProjection.valuationBasis.codeModelKey=codeModelKey(intrinsic);
 const result=returnPotential(50,intrinsic,r,'INR',Date.parse(r.researchedAt));
 const row=forecastLogRow(r,intrinsic,true)!;
-assert(row);assert.equal(row.passed,result.passes);assert.equal(row.year5Target,result.scenarios[1].targetValue);assert.equal(forecastLogRow(r),null,'Missing captured model cannot produce a different certified log');
+assert(row);assert.equal(row.passed,result.passes);assert.equal(row.year5Target,result.scenarios[1].targetValue);assert.equal(forecastLogRow(r)?.year5Target,row.year5Target,'With an advisory formula model the logged target does not depend on it');
 // Stress rounding and coherent lender identities across a broad range of EPS and growth.
 for(let i=1;i<=2000;i++){
  const x=structuredClone(r),f=x.valuation.returnProjection,g=(i%20)/100;

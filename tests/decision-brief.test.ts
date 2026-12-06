@@ -36,14 +36,15 @@ assert.deepEqual(paused.buy.allocations.map((a:any)=>[a.ticker,a.amount,a.buyLim
 assert.match(paused.buy.answer,/^Yes\. 1 purchase for ₹5,000 of ₹10,000/);
 assert.equal(byTicker['EXPENSIVE.NS'].trigger.price,110);
 assert.equal(byTicker['HURDLE.NS'].trigger.price,84.52);
-assert.equal(byTicker['ABOVEFORMULA.NS'].trigger.price,80);
-assert.match(byTicker['ABOVEFORMULA.NS'].reason,/research cannot make this stock buyable/);
+// The formula valuation is advisory: a stock above it is still worth researching, never written off.
+assert.match(byTicker['ABOVEFORMULA.NS'].trigger.text,/Needs its first company review/);
+assert.doesNotMatch(byTicker['ABOVEFORMULA.NS'].reason,/research cannot make this stock buyable/);
 assert.match(byTicker['MISSING.NS'].trigger.text,/paused/);
 assert.equal(byTicker['MISSING.NS'].trigger.when,null);
 assert.equal(byTicker['COOL.NS'].trigger.when,new Date(AT+5*86400000).toISOString());
 const call=Object.fromEntries(paused.own.calls.map(c=>[c.ticker,c]));
 assert.equal(call['KEEP.NS'].call,'keep');assert.equal(call['PROFIT.NS'].call,'take-profit');assert.equal(call['TRIM.NS'].call,'trim');
-assert.match(call['PROFIT.NS'].changed,/26\.0%.*25%/);
+assert.match(call['PROFIT.NS'].changed,/126\.0%.*100%/);
 assert.equal(call['LOCKED.NS'],undefined,'Locked holdings never get an action.');
 assert.equal(paused.own.locked,1);
 assert(paused.next.some(s=>/Resume automatic research/.test(s)));
@@ -85,7 +86,7 @@ assert.equal(decisionBrief({snapshot:freshScreen.snapshot,policy:freshScreen.pol
 
 // 5. Research triage: only stocks priced above the binding formula value leave the queue.
 const ranked=cashResearchCandidates(fx.snapshot,{...fx.policy},fx.policy.fundamentalReviews);
-assert.equal(ranked.find((c:any)=>c.ticker==='ABOVEFORMULA.NS')?.researchEligible,false);
+assert.equal(ranked.find((c:any)=>c.ticker==='ABOVEFORMULA.NS')?.researchEligible,true,'Advisory formula: research can still change the outcome');
 assert.equal(ranked.find((c:any)=>c.ticker==='PLAUSIBLE.NS')?.researchEligible,true);
 assert.equal(ranked.find((c:any)=>c.ticker==='MISSING.NS')?.researchEligible,true,'No formula value: research decides.');
 
@@ -116,6 +117,6 @@ for(let i=0;i<400;i++){
   if(o.cause==='price')assert(o.trigger.price!==null&&o.trigger.price<o.price!,`${o.ticker}: price trigger must be a number below today's price`);
  }
 }
-assert(buys>40&&formulaDecided>40,`coverage: ${buys} buys, ${formulaDecided} formula decisions`);
+assert(buys>40,`coverage: ${buys} buys`);assert.equal(formulaDecided,0,'An advisory formula valuation never decides a stock on its own');
 Date.now=clock;
 console.log(`PASS: 10 representative cases, locked/owned exclusions, one price limit across brief/Deploy/plan/order check, dated research triggers, separate hurdle and screen what-ifs, research triage, and 400 randomized briefs (${buys} buys, ${formulaDecided} formula decisions).`);

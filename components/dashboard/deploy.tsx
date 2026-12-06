@@ -361,7 +361,7 @@ export default function DeployView({ data, portfolio, showExecution, navigate }:
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Ticker, name, sector…" className="h-7 w-52 rounded-md border border-line bg-background pr-2 pl-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               </label>
             </div>
-            <p className="border-b border-line px-3 py-2 text-xs text-muted-foreground">The shortlist requires a supported company case, a five-year projected total return of at least 15% a year (India) or 12% (US), and a bear case that returns the capital. Three years is comparison only. Dividends count after a 30% tax haircut; estimates are scenarios, not guarantees. The Financial screen and Reviewed tabs retain companies outside the shortlist.</p>
+            <p className="border-b border-line px-3 py-2 text-xs text-muted-foreground">The shortlist requires a supported company case, a five-year projected total return of at least 15% a year (India) or 12% (US), and a bear case that loses at most 1% a year. Three years is comparison only. Dividends count after a 30% tax haircut; estimates are scenarios, not guarantees. The Financial screen and Reviewed tabs retain companies outside the shortlist.</p>
             {discovery.errors.length > 0 && (
               <details className="border-b border-line px-3 py-2 text-xs text-warn">
                 <summary className="flex cursor-pointer items-center gap-1.5">

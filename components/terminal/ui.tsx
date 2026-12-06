@@ -34,7 +34,7 @@ export function Kpi({ label, value, sub, tone, onClick }: { label: string; value
 
 const SIGNAL: Record<string, string> = {
   Trim: 'bg-loss-soft text-loss border-loss/30',
-  'Trim review': 'bg-loss-soft text-loss border-loss/30',
+  'Thesis review': 'bg-warn-soft text-warn border-warn/30',
   'Exit review': 'bg-loss-soft text-loss border-loss/30',
   'Profit review': 'bg-warn-soft text-warn border-warn/30',
   Watch: 'bg-warn-soft text-warn border-warn/30',

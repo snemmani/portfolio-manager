@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import AnnualReports from '../annual-reports';
+import { statementsOf } from '../report-evidence';
 import type { ViewProps } from './types';
 import { Panel } from '../terminal/ui';
 
@@ -21,7 +22,7 @@ export default function ReportsView({ data }: Partial<ViewProps>) {
             standalone
             initialTicker={ticker}
             tickers={ticker ? [ticker] : []}
-            statementsFor={(t: string) => (data?.holdings || []).find((h: any) => h.ticker === t && h.scorecard?.statements)?.scorecard.statements}
+            statementsFor={(t: string) => statementsOf((data?.holdings || []).find((h: any) => h.ticker === t && h.scorecard?.statements)?.scorecard)}
           />
         )}
       </div>

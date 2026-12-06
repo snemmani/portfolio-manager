@@ -1,4 +1,4 @@
-import {codeFutureValue,hurdleFor} from './return-potential';
+import {codeFutureValue,hurdleFor,CODE_MODEL_ROLE} from './return-potential';
 
 /**
  * What the app's own formula valuation already says about a stock before any AI research.
@@ -36,10 +36,10 @@ export function formulaBound(price:unknown,currency:string|undefined,intrinsic:a
  if(!positive(price))return {...base,formulaValue:value,year5Value:year5,kind:'plausible',reachPrice:cents(value),reason:'A valid price is needed to compare with the formula valuation.'};
  const indicative=Math.expm1(Math.log(year5/price)/5),returnLimit=year5/Math.pow(1+hurdle,5);
  const out={...base,formulaValue:value,year5Value:year5,indicativeReturn:indicative};
- if(price>value)return {...out,kind:'above-formula',reachPrice:cents(value),reason:`The price is above the formula valuation of ${cents(value)} ${currency||''}. That valuation is always part of the maximum buy price, so research cannot make this stock buyable unless the price falls to ${cents(value)} or new annual statements raise the valuation.`.replace(/ +/g,' ')};
+ if(price>value)return {...out,kind:'above-formula',reachPrice:cents(value),reason:`The price is above the formula valuation of ${cents(value)} ${currency||''}. ${CODE_MODEL_ROLE==='binding'?`That valuation is always part of the maximum buy price, so research cannot make this stock buyable unless the price falls to ${cents(value)} or new annual statements raise the valuation.`:'The formula is a cross-check only; company research decides the buy price.'}`.replace(/ +/g,' ')};
  if(indicative<hurdle)return {...out,kind:'unlikely',reachPrice:cents(Math.min(value,returnLimit)),reason:`The formula's five-year value implies about ${(indicative*100).toFixed(1)}% a year before dividends, below the ${Math.round(hurdle*100)}% hurdle. Dividends could close part of the gap, so research is still allowed.`};
  return {...out,kind:'plausible',reachPrice:cents(Math.min(value,returnLimit)),reason:`The formula allows today's price (indicative ${(indicative*100).toFixed(1)}% a year before dividends). Company research decides whether to buy.`};
 }
 
 /** Research that cannot change the outcome at today's price is not worth a scarce slot. */
-export const researchCanChangeOutcome=(b:FormulaBound)=>b.kind!=='above-formula'&&b.kind!=='no-forecast';
+export const researchCanChangeOutcome=(b:FormulaBound)=>CODE_MODEL_ROLE==='advisory'||b.kind!=='above-formula'&&b.kind!=='no-forecast';

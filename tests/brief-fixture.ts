@@ -38,7 +38,7 @@ function holding(ticker:string,price:number,action='Hold',extra:any={}){
 /** Case → what a careful investor should conclude. */
 export const EXPECTED:Record<string,string>={
  'BUY.NS':'buy','EXPENSIVE.NS':'price','MISSING.NS':'research','CONFLICT.NS':'numbers','STALESCREEN.NS':'data',
- 'FAILEDQUOTE.NS':'data','HURDLE.NS':'price','ABOVEFORMULA.NS':'formula','PLAUSIBLE.NS':'research','COOL.NS':'cooldown',
+ 'FAILEDQUOTE.NS':'data','HURDLE.NS':'price','ABOVEFORMULA.NS':'research','PLAUSIBLE.NS':'research','COOL.NS':'cooldown',
 };
 
 export function briefFixture({screenAgeHours=-3}:{screenAgeHours?:number}={}){
@@ -51,7 +51,7 @@ export function briefFixture({screenAgeHours=-3}:{screenAgeHours?:number}={}){
   candidate('COOL.NS',100,screenAgeHours),                     // sold recently; waiting period still running
   candidate('HIDDEN.NS',100,screenAgeHours),                   // held in the locked portfolio
  ];
- const holdings=[holding('KEEP.NS',108),holding('PROFIT.NS',126),{...holding('LOCKED.NS',100,'Locked'),nonDiscretionary:true},
+ const holdings=[holding('KEEP.NS',108),holding('PROFIT.NS',226),{...holding('LOCKED.NS',100,'Locked'),nonDiscretionary:true},
   holding('TRIM.NS',110,'Trim',{weight:18.2,quantity:3,reasons:['Position is 18.2%: above the 17% trim trigger.']})];
  const seed={asOf:iso(),portfolios:[{name:'Test',cash:10000,value:100000,complete:true,holdings}],holdings,
   hiddenPortfolios:[{name:'Locked',value:50000,holdings:['HIDDEN.NS']}],tradeHistory:[],totals:{value:100000},fx:90};

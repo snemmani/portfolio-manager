@@ -62,22 +62,22 @@ assert(fundamentalCheck(reconciled,ticker,281.1,undefined,at).clear,'A genuine r
 assert(returnPotential(100,{...bank,method:'Renamed display description'},valid,'INR',at).known,'A descriptive rename does not change the reviewed numeric model');
 const later=returnPotential(341.15,bank,valid,'INR',at+86400000);assert.equal(later.scenarios[1].targetDate,result.returnPotential!.scenarios[1].targetDate,'No rolling target-date reset');
 for(const key of ['baseValue','maxEntry']){const changed=structuredClone(valid);changed.valuation[key]+=1;assert(returnPotential(100,bank,changed,'INR',at).needsReconciliation);}
-for(const changed of [{...bank,value:835},{...bank,inputs:{...bank.inputs,growthPct:6}},{...bank,binding:false},{...bank,currency:'USD'},null])assert(returnPotential(100,changed,valid,'INR',at).needsReconciliation,'Changed or removed code inputs require a new captured reconciliation');
+for(const changed of [{...bank,value:835},{...bank,inputs:{...bank.inputs,growthPct:6}},{...bank,binding:false},{...bank,currency:'USD'},null]){const x=returnPotential(100,changed,valid,'INR',at);assert(x.known&&!x.needsReconciliation,'An advisory formula model changing or disappearing does not invalidate the researched forecast');}
 const legacy=structuredClone(valid);legacy.valuation.returnProjection.version='price-cagr-v1';assert(!returnPotential(1,bank,legacy,'INR',at).known,'Legacy projections cannot certify the new policy');
 for(const mutate of [(x:any)=>x.valuation.returnProjection.scenario='bull',(x:any)=>x.valuation.returnProjection.year5BearValue=1000,(x:any)=>x.valuation.returnProjection.codeValueNow=402.6,(x:any)=>x.valuation.returnProjection.baseValueNow=444,(x:any)=>x.valuation.returnProjection.sourceIds=['forged']]){
  const bad=structuredClone(raw);mutate(bad);const v=validateFundamentals([bad],snap,checks)[0];assert.equal(v.valuation.returnProjection,null,'Invalid scenario, anchors or evidence cannot self-certify a return');if(v.blockingReasons.length)assert.equal(v.decision,'incomplete');else assert.equal(v.decision,'supported','Return-only gaps preserve the business review');assert(v.returnWarnings.length>0);assert(!v.warnings.some((w:string)=>w.includes('forward base-case')),'Return validation does not count as a business/selling warning');
 }
 const partlyChecked=validateFundamentals([raw],snap,checks.filter((c:any)=>!c.url.includes('results')))[0];assert.equal(partlyChecked.valuation.returnProjection,null,'One reachable reference cannot certify a forecast also citing unverified sources');
 const mismatch={...reconciled,candidates:[{...c,currency:'USD'}]};assert.equal(fundamentalCheck(mismatch,ticker,100).status,'incomplete','A matching projection currency cannot hide a mismatched trading currency');
-// Opposite direction: a research forecast cannot relax an existing conservative code limit.
+// Opposite direction: a more optimistic research forecast applies; the lower formula value is reported as a warning.
 const optimistic=structuredClone(valid);optimistic.valuation.returnProjection.year3Value=1000;optimistic.valuation.returnProjection.year5Value=1900;optimistic.valuation.returnProjection.year5Eps=1900/optimistic.valuation.returnProjection.exitPe;optimistic.valuation.returnProjection.year3BullValue=null;optimistic.valuation.returnProjection.year5BullValue=null;
-const constrained=returnPotential(100,bank,optimistic,'INR',at);assert.equal(constrained.scenarios[1].targetValue,codeFutureValue(bank,5));assert.equal(constrained.scenarios[0].targetValue,codeFutureValue(bank,3),'One model is used for both horizons');
+const constrained=returnPotential(100,bank,optimistic,'INR',at);assert.equal(constrained.scenarios[1].targetValue,1900);assert.equal(constrained.scenarios[0].targetValue,1000,'One model is used for both horizons');assert.equal(constrained.codeCrossCheck?.moreCautious,true);assert.equal(constrained.codeCrossCheck?.applied,false);assert(Math.abs(constrained.codeCrossCheck!.year5Value!-codeFutureValue(bank,5)!)<1e-9);
 // Direction, scale and price cannot turn an absent reconciliation into purchase authority.
 for(let i=1;i<=8000;i++){
  const code={...bank,value:10+i/9},review=structuredClone(r);review.valuation.baseValue=5+i/17;
  const x=returnPotential(i/11,code,review,'INR');assert(!x.known&&!x.passes&&x.ceiling===null);
  const accepted=bindReturnBasis(structuredClone(valid),code);accepted.valuation.returnProjection.valuationBasis.baseValue=accepted.valuation.baseValue;
- const y=returnPotential(i/11,code,accepted,'INR',at);if(y.passes){assert(y.known);assert(y.scenarios[1].targetValue!>=i/11*1.15**5);assert(y.ceiling!<=Math.min(accepted.valuation.returnProjection.year5Value,codeFutureValue(code,5)!)/1.15**5);}
+ const y=returnPotential(i/11,code,accepted,'INR',at);if(y.passes){assert(y.known);assert(y.scenarios[1].targetValue!>=i/11*1.15**5);assert(y.ceiling!<=accepted.valuation.returnProjection.year5Value/1.15**5+1e-9);}
 }
 const recentAttempt=structuredClone(r),legacyAttempt=structuredClone(r);delete legacyAttempt.returnPolicyVersion;
 const ss={holdings:[h],portfolios:[p],fx:85};

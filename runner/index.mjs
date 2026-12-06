@@ -9,7 +9,7 @@ import {readFile,writeFile,unlink,mkdir,chmod} from 'node:fs/promises';
 import {hostname} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {newResearchThread,verifyAuthentication,researchEnvironment} from './claude.mjs';
-import {researchPrompt,researchOutputSchema,documentPreparationPrompt,documentPreparationSchema,researchSourceAllowed} from '../.runner-private/research-contract.mjs';
+import {researchPrompt,researchOutputSchema,documentPreparationPrompt,documentPreparationSchema,researchSourceAllowed,newsReviewPrompt,newsReviewSchema} from '../.runner-private/research-contract.mjs';
 const PREP_MINUTES=45; // one-off annual-report summary allowance (cached afterwards)
 const root=new URL('../',import.meta.url),privateDir=new URL('.runner-private/',root),work=fileURLToPath(new URL('work/',privateDir));
 const credentials=JSON.parse(await readFile(new URL('connection.json',privateDir),'utf8'));
@@ -29,6 +29,18 @@ async function runJob(job){
  const heartbeat=setInterval(()=>{if(!stopped)call({operation:'heartbeat',leaseToken:job.leaseToken}).catch(e=>{heartbeatError=safeError(e);if(e.status===409)jobAbort.abort();});},30000);
  try{
  await progress.phase('snapshot');
+ if(job.kind==='news-review'){
+  // Daily holding news review: public web only (to open an exchange or regulator filing), no reports, no discovery.
+  await progress.phase('research');
+  console.log(logTime()+` News review: ${(job.snapshot.newsScope||[]).map(c=>c.ticker).join(', ')}`);
+  const thread=newResearchThread({model:job.model,workingDirectory:work});
+  const signal=AbortSignal.any([active.signal,jobAbort.signal,AbortSignal.timeout(20*60*1000)]);
+  const turn=await runResearchTurn(thread,newsReviewPrompt(job.snapshot),{outputSchema:newsReviewSchema,signal},{allowReports:false,log:event=>{console.log(logTime()+' '+JSON.stringify(event));progress.activity(event)}});
+  await progress.phase('publishing');
+  const payload={operation:'complete',leaseToken:job.leaseToken,result:JSON.parse(turn.finalResponse),usage:turn.usage,threadId:thread.id,model:thread.modelUsed};let lastError;
+  for(let attempt=0;attempt<4&&!shutdown;attempt++){try{const saved=await call(payload);console.log(logTime()+` News review published for ${saved.reviewed} companies`);return;}catch(e){lastError=e;await sleep((attempt+1)*5000);}}
+  throw lastError||Error('Runner stopped before publishing');
+ }
  if(job.discoverySupported){
  await progress.phase('discovery');
  console.log(logTime()+' Screening NSE and US candidates with Jarvis criteria.');

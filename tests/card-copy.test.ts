@@ -10,6 +10,6 @@ assert.match(cardText('The September 12 oldest date and recent flag require lot-
 assert.match(cardText('Debt/equity is 3.67.'),/367%/);
 assert.equal(cardText('Earnings declined 13.80%; check the accounts before selling.'),'Earnings declined 13.80%; check the accounts before selling.');
 assert.equal(cardLines(['Dashboard calculates quantity.','Check the purchase dates.','Check the purchase dates.']).length,1);
-assert.match(signalAction('Exit review'),/Check.*before deciding whether to sell/);assert(!/Sell all/.test(signalAction('Exit review')));
+assert.match(signalAction('Exit review'),/Review the evidence before deciding to sell/);assert.match(signalAction('Thesis review'),/not a sell signal/);assert(!/Sell all/.test(signalAction('Exit review')));
 const prompt=researchPrompt({holdings:[]});assert(prompt.lastIndexOf('CUSTOMER CARD WRITING')>prompt.indexOf('Is this too early?'));assert(prompt.includes('Never write rhetorical questions'));assert(prompt.includes('never invent facts'));
 console.log('PASS: legacy screenshot copy, preserved weights/risks/dates, ratio explanations, conservative review actions, deduplication and prompt style override.');

@@ -10,7 +10,7 @@ function primaryAssessment(holding:any,research:any){
  const current={...holding,source:'signal'},review={...research,source:'codex'};
  if(holding.nonDiscretionary||holding.action==='Locked'||holding.invalid||holding.quote?.stale||holding.price===null)return current;
  if(holding.action==='Trim')return research.action==='trim'?review:current;
- if(['Exit review','Trim review','Profit review'].includes(holding.action))return current;
+ if(['Exit review','Thesis review','Profit review'].includes(holding.action))return current;
  if(['buy','add'].includes(research.action))return holding.action==='Add candidate'?review:current;
  if(research.action==='trim')return current; // An older report cannot reinstate a resolved concentration breach.
  if(holding.action==='Add candidate')return review; // A financial screen is not a research buy approval.
@@ -26,7 +26,8 @@ export function decisionPriority(holding:any,research:any,primary:any){
  return {...actions,title:'The 15% portfolio limit takes priority',reason:`This holding is${weight}. Reduce only the portion above the 15% limit and keep the rest.${research.action==='hold'?' The Hold recommendation supports keeping the remaining shares; it does not override the position limit.':''}`};
  }
  if(holding.action==='Profit review')return {...actions,title:'The profit threshold needs review',reason:'The gain reached your profit-review threshold. Cooldowns and the current sale safeguards still apply; the threshold does not establish a reason to sell.'};
- if(['Exit review','Trim review'].includes(holding.action))return {...actions,title:'Financial concerns need review first',reason:'The current portfolio check found a concern that needs checking before following the research view. This is a review request, not an instruction to sell.'};
+ if(holding.action==='Exit review')return {...actions,title:'Capital preservation takes priority',reason:'A confirmed event breaks the investment case. Review the evidence before deciding to sell.'};
+ if(holding.action==='Thesis review')return {...actions,title:'The investment case needs checking first',reason:'The current portfolio check found a concern that the daily AI review is checking against the investment case. This is not an instruction to sell.'};
  if(['buy','add'].includes(research.action)&&holding.action!=='Add candidate')return {...actions,title:'Buying must pass the current checks',reason:'Research suggests buying, but the latest holding and financial checks do not support adding shares. No purchase is approved by this card.'};
  if(research.action==='trim')return {...actions,title:'The current position size takes priority',reason:'The latest portfolio check no longer calls for a concentration trim. The earlier research recommendation does not reinstate it.'};
  if(holding.action==='Add candidate')return {...actions,title:'A screening pass is not a buy approval',reason:`The financial screen found a possible addition, but the research recommendation is ${actionLabel(research.action)}. A buy needs both checks to support it.`};

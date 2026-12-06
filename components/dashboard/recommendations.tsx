@@ -1,4 +1,5 @@
 'use client';
+import {RoleTag} from './role-news';
 import {useState} from 'react';
 import {useHoldings} from './view-data';
 import type {ViewProps} from './types';
@@ -25,9 +26,9 @@ export default function RecommendationsView({data,portfolio,setSelected,showExec
   <p className="text-xs text-muted-foreground">{group==='attention'?'Review position risks first, then profit-taking. The order check confirms quantities, waiting periods and any required approval.':group==='buy'?'These holdings may support an addition. Cash, position limits and order checks still apply.':group==='wait'?'Each stock shows what needs to change before the next step.':'No position change is currently proposed. Buying more still needs its own checks.'}</p>
   {selected.length?<div className="grid gap-3 xl:grid-cols-2">{selected.map((h:any)=>{
    const d=h.decision,action=decisionAction(h);
-   const sale=['Trim','Profit review','Exit review','Trim review'].includes(action);
+   const sale=['Trim','Profit review','Exit review'].includes(action);
    return <article key={h.portfolio+':'+h.ticker} className="rounded-md border border-line bg-panel p-3">
-    <header className="flex flex-wrap items-center gap-2"><button className="font-mono font-semibold text-brand" onClick={()=>setSelected(h)}>{symbol(h.ticker)}</button><span className="text-xs text-muted-foreground">{h.portfolio}</span><SignalBadge action={d.group==='attention'?'Review':d.group==='buy'?'Buy':'Hold'} label={d.label}/><span className="ml-auto font-mono text-xs">{px(h.price,h.currency)}</span></header>
+    <header className="flex flex-wrap items-center gap-2"><button className="font-mono font-semibold text-brand" onClick={()=>setSelected(h)}>{symbol(h.ticker)}</button><span className="text-xs text-muted-foreground">{h.portfolio}</span><RoleTag role={h.role} locked={h.nonDiscretionary}/><SignalBadge action={d.group==='attention'?'Review':d.group==='buy'?'Buy':'Hold'} label={d.label}/><span className="ml-auto font-mono text-xs">{px(h.price,h.currency)}</span></header>
     <p className="mt-2 text-sm">{d.reason}</p><p className="mt-1 text-xs text-muted-foreground">{d.next}</p>
     {d.group==='wait'&&d.detail&&<p className="mt-1 text-xs">{d.detail}</p>}
     {d.buyLimit&&!sale&&<div className="mt-2"><BuyLimit value={d.buyLimit} currency={h.currency}/></div>}

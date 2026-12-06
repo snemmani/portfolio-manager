@@ -54,6 +54,52 @@ function weeklyCloses(daily:Candle[]){const weeks=new Map<number,number>();for(c
 /** Three-bar fractal swing lows/highs over the last 120 sessions. */
 function swings(daily:Candle[],k=3,lookback=120){const bars=daily.slice(-lookback),lows:number[]=[],highs:number[]=[];for(let i=k;i<bars.length-k;i++){const around=[...bars.slice(i-k,i),...bars.slice(i+1,i+k+1)];if(around.every(b=>bars[i].low<=b.low)&&bars.slice(i-k,i).some(b=>bars[i].low<b.low))lows.push(bars[i].low);if(around.every(b=>bars[i].high>=b.high)&&bars.slice(i-k,i).some(b=>bars[i].high>b.high))highs.push(bars[i].high);}return {lows,highs};}
 
+
+export const PROFIT_LOCK={minExtensionPct:25,percentile:0.95,historyDays:1260,minHistoryDays:252,signalsNeeded:2,armDays:63,actDays:10,weeklyRsi:75,dailyRsi:75,climaxVolume:2.5};
+/**
+ * Satellite profit-lock timing from completed daily bars (no intraday price, no partial-day volume).
+ * Overheated = at least two of: price above the stock's own 95th-percentile distance from its 200-day average
+ * over the prior five years (never below 25%); weekly RSI ≥ 75; daily RSI ≥ 75 at a 52-week high; volume ≥ 2.5×
+ * the 50-day average at a 52-week high. An overheated close arms a trim for three months; the first later close
+ * below the 50-day average triggers it, and the trigger stays actionable for ten sessions.
+ * Back-tested on the holdings (2021–2025): trimming at the break sold a median 3.8% above the price when the
+ * signal first fired, while trimming at the signal cut runners such as PFC and BSE that rose 60–75% afterwards.
+ */
+export function profitLock(daily:Candle[]){
+ const P=PROFIT_LOCK,c=daily.map(b=>b.close),n=c.length,rsi=rsiSeries(c);
+ const weekIdx=daily.map(b=>Math.floor((b.time/86400+3)/7)),weekClose:number[]=[],weekOf:number[]=[];
+ for(let i=0;i<n;i++){if(i===0||weekIdx[i]!==weekIdx[i-1])weekClose.push(c[i]);else weekClose[weekClose.length-1]=c[i];weekOf.push(weekClose.length-1);}
+ const wRsi=rsiSeries(weekClose);
+ // Weekly RSI as of day i uses the partial week up to and including day i.
+ const weeklyAt=(i:number)=>{const k=weekOf[i];if(k<14)return null;const closes=weekClose.slice(0,k);closes.push(c[i]);return i===n-1||weekIdx[i+1]!==weekIdx[i]?wRsi[k]:rsiWilder(closes);};
+ const prefix:number[]=[0];for(const v of c)prefix.push(prefix[prefix.length-1]+v);
+ const smaAtI=(len:number,i:number)=>i+1>=len?(prefix[i+1]-prefix[i+1-len])/len:null;
+ const ext:(number|null)[]=c.map((v,i)=>{const s=smaAtI(200,i);return s?((v/s)-1)*100:null;});
+ const start=Math.max(200,n-P.armDays*2-P.actDays);
+ const evaluate=(i:number)=>{
+  const hist=ext.slice(Math.max(0,i-P.historyDays),i).filter((v):v is number=>v!==null).sort((a,b)=>a-b);
+  const own=hist.length>=P.minHistoryDays?hist[Math.floor(P.percentile*(hist.length-1))]:null,threshold=Math.max(P.minExtensionPct,own??P.minExtensionPct);
+  const yearHigh=Math.max(...daily.slice(Math.max(0,i-251),i+1).map(b=>b.high)),nearHigh=c[i]>=yearHigh*0.97;
+  const vols=daily.slice(Math.max(0,i-50),i).map(b=>b.volume).filter(v=>v>0),avgVol=vols.length?vols.reduce((a,b)=>a+b,0)/vols.length:null;
+  const w=weeklyAt(i),d=rsi[i],e=ext[i],signals:string[]=[];
+  if(e!==null&&e>=threshold)signals.push(`Price is ${e.toFixed(1)}% above its 200-day average (its own five-year top-5% level is ${threshold.toFixed(1)}%).`);
+  if(w!==null&&w>=P.weeklyRsi)signals.push(`Weekly RSI is ${w.toFixed(1)} (overbought ≥ ${P.weeklyRsi}).`);
+  if(d!==null&&d>=P.dailyRsi&&nearHigh)signals.push(`Daily RSI ${d.toFixed(1)} at a 52-week high.`);
+  if(avgVol&&daily[i].volume>=P.climaxVolume*avgVol&&nearHigh)signals.push(`Volume ${(daily[i].volume/avgVol).toFixed(1)}× the 50-day average at a 52-week high (possible climax).`);
+  return {signals,threshold,limitedHistory:own===null};
+ };
+ let armedAt:number|null=null,breakAt:number|null=null,lastEval:any=null;
+ for(let i=start;i<n;i++){
+  const v=evaluate(i);if(i===n-1)lastEval=v;
+  if(armedAt!==null&&breakAt===null){const s50=smaAtI(50,i);if(i-armedAt>P.armDays)armedAt=null;else if(s50!==null&&c[i]<s50){breakAt=i;continue;}}
+  if(breakAt!==null&&i-breakAt>P.actDays){breakAt=null;armedAt=null;}
+  if(armedAt===null&&breakAt===null&&v.signals.length>=P.signalsNeeded)armedAt=i;
+ }
+ if(!lastEval&&n)lastEval=evaluate(n-1);
+ const day=(i:number|null)=>i===null?null:new Date(daily[i].time*1000).toISOString().slice(0,10);
+ const status=n<220?'insufficient':breakAt!==null?'trim':armedAt!==null?'armed':'none';
+ return {status,overheatedToday:(lastEval?.signals.length||0)>=P.signalsNeeded,signalsToday:lastEval?.signals||[],extensionThreshold:lastEval?round(lastEval.threshold):null,limitedHistory:!!lastEval?.limitedHistory,armedOn:day(armedAt),breakOn:day(breakAt),armedSignals:armedAt!==null?evaluate(armedAt).signals:[],historyDays:n};
+}
 /**
  * Daily/weekly structure used for long-term buy-ins and satellite trims: regime from the
  * 200-day average and its slope, weekly RSI, swing support/resistance, 52-week range,
@@ -79,16 +125,11 @@ export function longTermStructure(daily:Candle[],price:number|null,atr:number|nu
  if(benchmark&&benchmark.length>63&&n>63){const b=benchmark.map(x=>x.close);relativeStrength3m=((closes[n-1]/closes[n-64]-1)-(b[b.length-1]/b[b.length-64]-1))*100;}
  const extension200Pct=ref!==null&&sma200?(ref/sma200-1)*100:null;
  const nearHigh=ref!==null&&high52!==null&&ref>=high52*0.97;
- // Satellite trim signals (over-extension). One signal → trim 10%; two or more, or >40% above the 200-day → 20%.
- const signals:string[]=[];
- if(extension200Pct!==null&&extension200Pct>=25)signals.push(`Price is ${extension200Pct.toFixed(1)}% above its 200-day average.`);
- if(weeklyRsi14!==null&&weeklyRsi14>=75)signals.push(`Weekly RSI is ${weeklyRsi14.toFixed(1)} (overbought ≥ 75).`);
- const dailyRsi=rsi.at(-1)??null;
- if(dailyRsi!==null&&dailyRsi>=75&&nearHigh)signals.push(`Daily RSI ${dailyRsi.toFixed(1)} at a 52-week high.`);
- if(avgVolume50&&lastVolume>=2.5*avgVolume50&&nearHigh)signals.push(`Volume ${(lastVolume/avgVolume50).toFixed(1)}× the 50-day average at a 52-week high (possible climax).`);
- const stage=signals.length>=2||(extension200Pct!==null&&extension200Pct>=40)?2:signals.length?1:0;
+ // Satellite profit lock: overheated (2 of 4 signals on completed closes) arms a trim; a close below the 50-day average executes it.
+ const lock=profitLock(daily);void nearHigh;void lastVolume;
+ const signals=lock.signalsToday,stage=lock.overheatedToday?1:0;
  const r2=(v:number|null)=>v===null?null:round(v);
- return {regime,sma50Slope:r2(sma50Slope),sma200Slope:r2(sma200Slope),weeklyRsi14:r2(weeklyRsi14),rsiMin10:r2(rsiMin10),high52:r2(high52),low52:r2(low52),drawdownPct:ref!==null&&high52?r2((ref/high52-1)*100):null,extension200Pct:r2(extension200Pct),avgVolume50:avgVolume50===null?null:Math.round(avgVolume50),lastVolumeRatio:avgVolume50?r2(lastVolume/avgVolume50):null,upDownVolume20:down>0?r2(up/down):up>0?99:null,swingSupport:r2(swingSupport),swingResistance:r2(swingResistance),reclaimed50:above50Now&&wasBelow50,recentCloses:closes.slice(-5).map(v=>round(v)),relativeStrength3m:r2(relativeStrength3m),extension:{signals,stage,trimPct:stage===2?20:stage===1?10:0}};
+ return {regime,sma50Slope:r2(sma50Slope),sma200Slope:r2(sma200Slope),weeklyRsi14:r2(weeklyRsi14),rsiMin10:r2(rsiMin10),high52:r2(high52),low52:r2(low52),drawdownPct:ref!==null&&high52?r2((ref/high52-1)*100):null,extension200Pct:r2(extension200Pct),avgVolume50:avgVolume50===null?null:Math.round(avgVolume50),lastVolumeRatio:avgVolume50?r2(lastVolume/avgVolume50):null,upDownVolume20:down>0?r2(up/down):up>0?99:null,swingSupport:r2(swingSupport),swingResistance:r2(swingResistance),reclaimed50:above50Now&&wasBelow50,recentCloses:closes.slice(-5).map(v=>round(v)),relativeStrength3m:r2(relativeStrength3m),extension:{signals,stage,trimPct:0},profitLock:lock};
 }
 
 /**

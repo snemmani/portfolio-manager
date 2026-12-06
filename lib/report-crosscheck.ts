@@ -10,7 +10,8 @@ export type CrossCheckRow = {
   report: number | null;
   yahoo: number | null;
   diffPct: number | null;
-  status: 'match' | 'differs' | 'missing';
+  /** 'definition': a lender's gross revenue against a provider's net revenue; not comparable, so not a warning. */
+  status: 'match' | 'differs' | 'missing' | 'definition';
 };
 export type CrossCheck = {rows: CrossCheckRow[]; matched: number; differs: number; note: string | null; currency: string | null};
 
@@ -22,7 +23,7 @@ const DAY = 86_400_000;
 /** A report figure in absolute currency units. */
 export const absolute = (f: any, key: string) => (finite(f?.[key]) ? f[key] * (finite(f.unitMultiplier) && f.unitMultiplier > 0 ? f.unitMultiplier : 1) : null);
 
-export function crossCheck(financials: any[] | null | undefined, statements: {currency?: string; rows?: any[]} | null | undefined): CrossCheck {
+export function crossCheck(financials: any[] | null | undefined, statements: {currency?: string; rows?: any[]; lender?: boolean} | null | undefined): CrossCheck {
   const empty = (note: string): CrossCheck => ({rows: [], matched: 0, differs: 0, note, currency: null});
   if (!financials?.length) return empty('The report summary has no financial table.');
   if (!statements?.rows?.length) return empty('Yahoo Finance statements are not loaded for this company yet.');
@@ -45,17 +46,17 @@ export function crossCheck(financials: any[] | null | undefined, statements: {cu
         report,
         yahoo,
         diffPct: finite(diffPct) ? Math.round(diffPct * 10) / 10 : null,
-        status: !finite(report) || !finite(yahoo) ? 'missing' : report === 0 ? (yahoo === 0 ? 'match' : 'differs') : Math.abs(diffPct!) <= CROSS_CHECK_TOLERANCE[metric] ? 'match' : 'differs',
+        status: !finite(report) || !finite(yahoo) ? 'missing' : metric === 'revenue' && statements.lender === true && Math.abs(diffPct ?? 0) > CROSS_CHECK_TOLERANCE.revenue ? 'definition' : report === 0 ? (yahoo === 0 ? 'match' : 'differs') : Math.abs(diffPct!) <= CROSS_CHECK_TOLERANCE[metric] ? 'match' : 'differs',
       });
     }
   }
   if (!rows.length) return empty(currencyNote || 'No overlapping periods.');
-  const compared = rows.filter((r) => r.status !== 'missing');
+  const compared = rows.filter((r) => r.status === 'match' || r.status === 'differs');
   return {
     rows,
     matched: compared.filter((r) => r.status === 'match').length,
     differs: compared.filter((r) => r.status === 'differs').length,
-    note: compared.some(r=>r.metric==='revenue'&&r.status==='differs') ? 'Revenue definitions may differ: lenders can report gross interest revenue while a provider reports net interest plus non-interest income. Verify definitions and entity scope before treating this as a data error.' : !compared.length ? 'Yahoo has no statements for the report periods.' : currencyNote,
+    note: rows.some(r=>r.status==='definition') ? 'Banks and lenders: the report shows gross income (all interest earned plus other income) while Yahoo shows net revenue (after interest paid), so revenue is not compared. Profit and cash flow are.' : compared.some(r=>r.metric==='revenue'&&r.status==='differs') ? 'Revenue definitions may differ: lenders can report gross interest revenue while a provider reports net interest plus non-interest income. Verify definitions and entity scope before treating this as a data error.' : !compared.length ? 'Yahoo has no statements for the report periods.' : currencyNote,
     currency: statements.currency || financials[0]?.currency || null,
   };
 }

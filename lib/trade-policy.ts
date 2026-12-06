@@ -1,5 +1,9 @@
 import {formatIST} from './time';
-export const DEFAULT_TRADE_POLICY={profitEnabled:true,gainThresholdPct:25,trimPct:20,cooldownDays:14,reentryPullbackPct:8};
+/** Sell policy (2 Dec 2026): profit trims are for Satellite holdings only, after a large gain (first tranche at
+ * gainThresholdPct, second at twice it) and always keep at least half of the peak shares. Core holdings are never
+ * profit-trimmed; thesis-break exits are handled by the daily news review. */
+export const DEFAULT_TRADE_POLICY={profitEnabled:true,gainThresholdPct:100,trimPct:25,cooldownDays:14,reentryPullbackPct:8};
+export const KEEP_FRACTION=0.5;
 export type TradePolicy=typeof DEFAULT_TRADE_POLICY;
 const finite=(v:any)=>typeof v==='number'&&Number.isFinite(v);
 export function validateTradePolicy(value:any):TradePolicy{
@@ -10,7 +14,15 @@ export function validateTradePolicy(value:any):TradePolicy{
 }
 export const tradeKey=(portfolio:string,ticker:string)=>JSON.stringify([portfolio,ticker]);
 export function tradeTime(value:string){return /^\d{4}-\d{2}-\d{2}$/.test(value)?Date.parse(value+'T23:59:59+05:30'):Date.parse(value);}
-export function partialQuantity(h:any,policy:TradePolicy){const raw=h.shares*policy.trimPct/100;return h.currency==='INR'?Math.floor(raw+1e-9):Math.floor(raw*10000+1e-7)/10000;}
+const roundShares=(h:any,raw:number)=>h.currency==='INR'?Math.floor(raw+1e-9):Math.floor(raw*10000+1e-7)/10000;
+export function partialQuantity(h:any,policy:TradePolicy){return roundShares(h,h.shares*policy.trimPct/100);}
+/** Profit-lock tranche from the share count: tranche 1 while more than 75% of the peak is held, tranche 2 down to half; none below. */
+export function profitTranche(h:any,policy:TradePolicy){
+ const peak=finite(h.peakShares)&&h.peakShares>0?Math.max(h.peakShares,h.shares):h.shares,held=peak>0?h.shares/peak:0,floor=peak*KEEP_FRACTION;
+ const tranche=held>0.75+1e-9?1:held>KEEP_FRACTION+1e-9?2:null;
+ const quantity=tranche?Math.max(0,roundShares(h,Math.min(h.shares*policy.trimPct/100,h.shares-floor))):0;
+ return {tranche,requiredGainPct:tranche===2?policy.gainThresholdPct*2:policy.gainThresholdPct,quantity,peakShares:peak,keepShares:floor};
+}
 export function saleImpact(h:any,p:any,quantity:number,price:number){
  if(h.invalid||!finite(quantity)||quantity<=0||quantity>h.shares+1e-8||!finite(price)||price<=0)return null;
  let remaining=quantity,cost=0;const lots=[];
@@ -24,7 +36,9 @@ export function profitFingerprint(h:any,policy:TradePolicy){return JSON.stringif
 export function profitReview(h:any,policy:TradePolicy,now=Date.now(),latched=false){
  const gain=finite(h.avg)&&h.avg>0&&finite(h.price)?(h.price/h.avg-1)*100:null;
  const latest=[h.lastBuy,h.lastSell].filter(Boolean).sort((a,b)=>tradeTime(b)-tradeTime(a))[0];const age=latest?now-tradeTime(latest):Infinity;
- return {triggered:policy.profitEnabled&&!h.nonDiscretionary&&!h.invalid&&!h.quote?.stale&&gain!==null&&(gain+1e-8>=policy.gainThresholdPct||(latched&&gain+1e-8>=Math.max(0,policy.gainThresholdPct-5))),gainPct:gain,quantity:partialQuantity(h,policy),threshold:policy.gainThresholdPct,cooldownUntil:age<policy.cooldownDays*86400000&&latest?new Date(tradeTime(latest)+policy.cooldownDays*86400000).toISOString():null};
+ const role=h.role==='Core'?'Core':'Satellite',lock=profitTranche(h,policy),threshold=lock.requiredGainPct;
+ const eligible=policy.profitEnabled&&role==='Satellite'&&!!lock.tranche&&lock.quantity>0&&!h.nonDiscretionary&&!h.invalid&&!h.quote?.stale;
+ return {triggered:eligible&&gain!==null&&(gain+1e-8>=threshold||(latched&&gain+1e-8>=Math.max(0,threshold-5))),gainPct:gain,quantity:lock.quantity,threshold,role,tranche:lock.tranche,peakShares:lock.peakShares,keepShares:lock.keepShares,cooldownUntil:age<policy.cooldownDays*86400000&&latest?new Date(tradeTime(latest)+policy.cooldownDays*86400000).toISOString():null};
 }
 /** Display a threshold review independently of the holding's executable trade action. */
 export function decisionAction(h:any){
@@ -62,7 +76,7 @@ export function decorateTrades(snap:any,policy:TradePolicy,reviews:any[]=[]){
  const blockers=profitSaleBlockers(profit,gate);
  if(profit.triggered&&['Hold','Watch','Add candidate','Review'].includes(h.action)){
   if(!gate?.active&&h.action!=='Review')action='Profit review';
-  reasons.unshift(`Your ${policy.gainThresholdPct}% profit-review threshold was reached. The current gain is ${profit.gainPct!.toFixed(1)}%. The review resets below ${Math.max(0,policy.gainThresholdPct-5)}%; a gain alone does not justify selling.`,...blockers);
+  reasons.unshift(`Satellite profit lock, tranche ${profit.tranche}: the gain is ${profit.gainPct!.toFixed(1)}%, past the +${profit.threshold}% level. A trim needs an overheated chart first and is taken when the uptrend breaks (a close below the 50-day average); a gain alone is not a reason to sell. At least half of the peak holding is always kept.`,...blockers);
  }
  return {...h,baseAction:h.action,action,reasons,profitReview:{...profit,blockers,approved},buyGate:gate};});
  return {...snap,holdings,tradePolicy:policy,buyGates,reentries:reentries.sort((a:any,b:any)=>tradeTime(b.lastSell)-tradeTime(a.lastSell)).slice(0,50)};

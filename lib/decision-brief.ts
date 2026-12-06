@@ -13,7 +13,7 @@ import {planDiscovery} from './discovery';
 import {ruleIdeas} from './event-policy';
 import {candidateDecision} from './holding-steps';
 import {decisionAction} from './trade-policy';
-import {formulaBound,type FormulaBound} from './formula-bound';
+import {formulaBound,researchCanChangeOutcome,type FormulaBound} from './formula-bound';
 import {companyGateIndex} from './jarvis-gates';
 import {RESEARCH_SCHEDULE} from './research-schedule';
 import {marketClock,exchangeSession} from './exchange-calendar';
@@ -114,7 +114,7 @@ export function decisionBrief({snapshot,policy,research,portfolio='All portfolio
   const bound=formulaBound(row.price,row.currency,gates[row.ticker]?.intrinsic);
   let cause=causeFor(decision.key,mine.length>0);const currentCause=cause;
   // The binding formula value is always part of the buy limit: above it, waiting for research changes nothing today.
-  if(!DECIDED.includes(cause)&&cause!=='cooldown'&&(bound.kind==='above-formula'||bound.kind==='no-forecast'))cause='formula';
+  if(!DECIDED.includes(cause)&&cause!=='cooldown'&&!researchCanChangeOutcome(bound))cause='formula';
   const limit=mine[0]?.buyLimit||decision.buyLimit||null,ccy=row.currency;
   const pos=queue.indexOf(row.ticker),eta=pos>=0?researchEta(pos,{...research,perDay},now):null;
   const queueText=pos<0?'It is not in the research queue.':research.enabled?`Research queue position ${pos+1}; expected ${day(eta!)}.`:`Research queue position ${pos+1}, but automatic research is paused, so this will not happen until it is resumed.`;
@@ -170,7 +170,7 @@ export function decisionBrief({snapshot,policy,research,portfolio='All portfolio
   const base={ticker:h.ticker,portfolio:h.portfolio,currency:h.currency,price:h.price,blockers};
   if(action==='Trim')return {...base,call:'trim',label:'Trim',quantity:h.quantity??null,changed:`Position is ${Number(h.weight).toFixed(1)}% of the portfolio, above the ${RULES.trimTrigger}% trim trigger.`,next:`Sell down toward ${RULES.single}%. The order check confirms the quantity.`};
   if(action==='Profit review')return {...base,call:'take-profit',label:'Consider taking some profit',quantity:pr?.quantity??null,changed:`Gain is ${Number(pr?.gainPct).toFixed(1)}%, at or above your ${pr?.threshold}% profit-review threshold.`,next:blockers.length?blockers.join(' '):`Review a partial sale of ${shares(pr?.quantity)} (${h.tradePolicy?.trimPct??20}%). A gain alone does not justify selling; the sale check, waiting periods and approval still apply.`};
-  if(['Exit review','Trim review'].includes(action)||h.purchaseStep?.state==='reject')return {...base,call:'review',label:'Review whether to keep',quantity:null,changed:h.purchaseStep?.state==='reject'?h.purchaseStep.reason:h.reasons?.[0]||'The latest checks flagged a concern.',next:'Read the concerns, then decide in Decisions. Nothing is sold automatically.'};
+  if(['Exit review','Thesis review'].includes(action)||h.purchaseStep?.state==='reject')return {...base,call:'review',label:'Review whether to keep',quantity:null,changed:h.purchaseStep?.state==='reject'?h.purchaseStep.reason:h.reasons?.[0]||'The latest checks flagged a concern.',next:'Read the concerns, then decide in Decisions. Nothing is sold automatically.'};
   return {...base,call:'keep',label:'Keep',quantity:null,changed:'',next:''};
  });
 

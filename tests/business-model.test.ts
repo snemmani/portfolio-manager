@@ -23,7 +23,7 @@ for(let i=0;i<2000;i++)for(const [industry,kind] of [['Banks - Regional','bank']
 const ticker='BSE.NS',model=businessModel({ticker}),r:any=storedFundamental(ticker,'INR',1000);r.policyVersion='materiality-v3';r.blockingReasons=[];
 const policy:any={fundamentalPolicy:FUNDAMENTAL_POLICY,fundamentalReviews:{[ticker]:r},companyGates:{[ticker]:{financial:false,businessModel:model,intrinsic:exchange.intrinsic}}};
 assert.equal(fundamentalCheck(policy,ticker,900).status,'stale','An old lender-era review cannot approve the corrected model');
-r.businessModelKey=model.reviewKey;bindReturnBasis(r,exchange.intrinsic);
+r.businessModelKey=model.reviewKey;r.valuation.returnProjection.historicalMedianPe=20;r.financialAssumptions.historicalMedianPe=20;bindReturnBasis(r,exchange.intrinsic);// a realistic exchange history, so the code model is a credible cross-check
 let checked=fundamentalCheck(policy,ticker,900);assert.equal(checked.status,'return','Correct classification still cannot bypass the new five-year return hurdle');assert(hasUsableBuyCeiling(checked));
 const prior=structuredClone(r);r.areas=r.areas.filter((a:any)=>a.area!=='sector_checks');checked=fundamentalCheck(policy,ticker,900);assert.equal(checked.status,'incomplete');assert(!hasUsableBuyCeiling(checked),'A positive provisional value is not an approved ceiling');
 assert.equal(buyCeiling(null,exchange.intrinsic).ceiling,null);

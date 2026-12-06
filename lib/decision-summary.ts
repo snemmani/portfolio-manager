@@ -44,7 +44,7 @@ export function holdingDecisionSummary(h:any,step:any):DecisionSummary{
   const blockers=profitSaleBlockers(h.profitReview,h.buyGate).map(s=>s.replace('re-entry watch from your last recorded sale','waiting period after your last sale').replace('trade cooldown','initial waiting period').replace('closes the watch','ends this restriction'));
   return make('profit','Review profit-taking',Number.isFinite(gain)&&Number.isFinite(threshold)?`Gain ${gain.toFixed(1)}%; your profit-review threshold is ${threshold}%.`:'This holding has crossed your profit-review threshold.',blockers.length?blockers.join(' '):'Check the proposed partial sale. Approval, waiting periods and all sale checks still apply.',1);
  }
- if(['Exit review','Trim review'].includes(action)||step?.state==='reject')return make('review','Review this holding',step?.state==='reject'?step.reason||'The company review does not support owning this business.':h.reasons?.[0]||'The latest financial checks flagged a concern.','Review the business case before deciding whether to sell.',0);
+ if(['Exit review','Thesis review'].includes(action)||step?.state==='reject')return make('review','Review this holding',step?.state==='reject'?step.reason||'The company review does not support owning this business.':h.reasons?.[0]||'The latest financial checks flagged a concern.','Review the business case before deciding whether to sell.',0);
  if(['unavailable','documents'].includes(step?.state)||!step)return base;
  if(action==='Hold')return {...base,key:'hold',label:'Hold',group:'quiet',priority:5,reason:'No change to this position is currently proposed.',next:step?.state==='trade'?'Keep monitoring the business and position size.':'Before adding: '+base.reason};
  return base;

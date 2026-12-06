@@ -4,6 +4,8 @@ import {screenScorecard,compactScorecard,type AnnualRow,type Scorecard} from './
 export type Row = {Id:number;Ticker:string;Portfolio:string;Date:string;TransactionType:string;NoOfShares:number;CostPerShare:number;CMP?:number;Note?:string};
 export type Quote = {ticker:string;price:number|null;currency:string;time:number|null;previous:number|null;history:{date:string;close:number}[];splits:{date:string;ratio:number}[];freshness?:ReturnType<typeof quoteFreshness>;error?:string;stale:boolean};
 export type Fundamentals = {series?:AnnualRow[];statementRate?:number|null;shares?:number|null;date:string|null;currency:string|null;roe:number|null;revenueGrowth:number|null;earningsGrowth:number|null;cashConversion:number|null;debtEquity:number|null;fcf:number|null;eps:number|null;bookPerShare:number|null;pe:number|null;pb:number|null;peg:number|null;fresh:boolean;error?:string};
+/** Holding role from a NocoDB note tag ("Role: Core" or "Role: Satellite"); the latest tagged note wins. */
+export function roleFromNote(note:unknown):'Core'|'Satellite'|null{const m=/\bRole:\s*(Core|Satellite)\b/i.exec(String(note||''));return m?(m[1].toLowerCase()==='core'?'Core':'Satellite'):null;}
 export const RULES = {single:15,trimTrigger:17,lowConviction:5,meaningful:5,cyclical:25,commodity:20,weakReturn:30,moderateAccounting:20,recentDays:90};
 export const SECTORS:Record<string,string> = Object.fromEntries(Object.entries({Financials:['ABCAPITAL','AXISBANK','BSE','CANFINHOME','HDFCBANK','ICICIAMC','ICICIBANK','ICICIGI','NAM-INDIA','PFC','SBIN'],Technology:['ALLDIGI','HCLTECH','INFY','MASTEK','ORCL','TANLA','TCS'],Consumer:['ASIANPAINT','BRITANNIA','HAVELLS','HINDUNILVR','MARICO','TITAN'],Healthcare:['CAPLIPOINT','NATCOPHARM','VIMTALABS'],Industrials:['AGI','ASHOKLEY','INDUSTOWER','IRCTC','JKTYRE','KIRLPNU','LT','M&M','TMCV','TMPV'],Commodities:['COALINDIA','GAIL','GNFC','GSFC','JINDALSAW','MAHSEAMLES','NMDC','RELIANCE','ULTRACEMCO'],Services:['IEX','INDIAMART']}).flatMap(([s,ts])=>ts.map(t=>[t,s])));
 const num=(v:any)=>Number.isFinite(Number(v))?Number(v):0;
@@ -17,15 +19,16 @@ export function ledger(rows:Row[],quotes:Record<string,Quote>,fx:number|null){
  const n=num(r.NoOfShares),cost=num(r.CostPerShare),type=r.TransactionType;
  if(ticker==='CASH'){if(!Number.isFinite(Date.parse(r.Date))||(/^\d{4}-\d{2}-\d{2}$/.test(r.Date)?r.Date>new Date(Date.now()+330*60000).toISOString().slice(0,10):Date.parse(r.Date)>Date.now())||(r.CostPerShare===null||r.CostPerShare===undefined||!Number.isFinite(Number(r.CostPerShare)))||cost<0||!Number.isFinite(Number(r.NoOfShares))||n<0||!['Deposit','Withdraw'].includes(type)){p.invalidLedger=true;warnings.push(`${portfolio}: invalid cash entry in row ${r.Id}. Reconcile before trading.`);continue;}p.cash+=(type==='Deposit'?1:type==='Withdraw'?-1:0)*(n||1)*cost;if(type==='Deposit'&&(n||1)*cost>0&&(!p.lastDepositAt||Date.parse(r.Date)>Date.parse(p.lastDepositAt)))p.lastDepositAt=new Date(Date.parse(r.Date)).toISOString();continue;}
  if(!Number.isFinite(Number(r.NoOfShares))||n<=0){p.invalidLedger=true;warnings.push(`${portfolio}: invalid quantity in row ${r.Id}`);continue;}
- const pos=p.positions[ticker]??={ticker,portfolio,lots:[],realised:0,notes:[],invalid:false,sellDates:[],historyKey:"",boughtAfterSale:false};
- if(r.Note)pos.notes.push({date:r.Date,note:r.Note,type});
+ const pos=p.positions[ticker]??={ticker,portfolio,lots:[],realised:0,notes:[],invalid:false,sellDates:[],historyKey:"",boughtAfterSale:false,role:null,roleTagged:false,peakShares:0,openShares:0};
+ if(r.Note){pos.notes.push({date:r.Date,note:r.Note,type});const role=roleFromNote(r.Note);if(role){pos.role=role;pos.roleTagged=true;}}
  pos.historyKey+=JSON.stringify([r.Id,r.Date,type,n,cost]);
  if((r.CostPerShare===null||r.CostPerShare===undefined||!Number.isFinite(Number(r.CostPerShare)))||cost<0||!Number.isFinite(Date.parse(r.Date))||(/^\d{4}-\d{2}-\d{2}$/.test(r.Date)?r.Date>new Date(Date.now()+330*60000).toISOString().slice(0,10):Date.parse(r.Date)>Date.now())){pos.invalid=true;warnings.push(`${portfolio} / ${ticker}: invalid price or date in row ${r.Id}. Reconcile before trading.`);continue;}
- if(type==='Buy'){pos.lots.push({shares:n,cost,date:r.Date});pos.lastBuy=r.Date;pos.boughtAfterSale=!!pos.lastSell;}
+ if(type==='Buy'){pos.lots.push({shares:n,cost,date:r.Date});pos.lastBuy=r.Date;pos.boughtAfterSale=!!pos.lastSell;pos.openShares+=n;pos.peakShares=Math.max(pos.peakShares,pos.openShares);}
 
  else if(type==='Sell'){
  let remain=n;while(remain>1e-8&&pos.lots.length){const l=pos.lots[0],q=Math.min(l.shares,remain);pos.realised+=q*(cost-l.cost);l.shares-=q;remain-=q;if(l.shares<1e-8)pos.lots.shift();}
- if(remain>1e-8){pos.invalid=true;warnings.push(`${portfolio} / ${ticker}: ${remain} sold shares have no matching purchase. Reconcile before acting.`);}pos.sellDates.push(r.Date);pos.lastSell=r.Date;pos.lastSalePrice=cost;pos.lastSaleShares=n;pos.boughtAfterSale=false;
+ if(remain>1e-8){pos.invalid=true;warnings.push(`${portfolio} / ${ticker}: ${remain} sold shares have no matching purchase. Reconcile before acting.`);}pos.openShares=Math.max(0,pos.openShares-n);if(pos.openShares<1e-8)pos.peakShares=0; // a fully closed position starts a new episode
+ pos.sellDates.push(r.Date);pos.lastSell=r.Date;pos.lastSalePrice=cost;pos.lastSaleShares=n;pos.boughtAfterSale=false;
  }else{pos.invalid=true;warnings.push(`${portfolio} / ${ticker}: unknown transaction type ${type}`);}
  }
  for(const p of Object.values(portfolios)){
@@ -33,7 +36,7 @@ export function ledger(rows:Row[],quotes:Record<string,Quote>,fx:number|null){
  const rate=india(pos.ticker)?1:fx,q=quotes[pos.ticker];const shares=pos.lots.reduce((s:number,l:any)=>s+l.shares,0);p.realised+=rate===null?0:pos.realised*rate;
 
  const basis=pos.lots.reduce((s:number,l:any)=>s+l.shares*l.cost,0);const value=Number.isFinite(q?.price)&&q!.price!>0&&q?.currency===(india(pos.ticker)?'INR':'USD')&&rate!==null?shares*q!.price!*rate:null;
- const h={...pos,shares,basisNative:basis,avg:shares>0?basis/shares:0,invested:rate===null?null:basis*rate,value,price:q?.price??null,currency:india(pos.ticker)?'INR':'USD',fx:rate,quote:q,sector:SECTORS[pos.ticker.replace(/\.(NS|BO)$/,'')]||'Unclassified',nonDiscretionary:pos.ticker==='ORCL',unrealised:value===null||rate===null?null:value-basis*rate,oldest:pos.lots[0]?.date,recent:pos.lots.some((l:any)=>(Date.now()-Date.parse(l.date))/86400000<=90)};
+ const h={...pos,role:pos.role||'Satellite',shares,basisNative:basis,avg:shares>0?basis/shares:0,invested:rate===null?null:basis*rate,value,price:q?.price??null,currency:india(pos.ticker)?'INR':'USD',fx:rate,quote:q,sector:SECTORS[pos.ticker.replace(/\.(NS|BO)$/,'')]||'Unclassified',nonDiscretionary:pos.ticker==='ORCL',unrealised:value===null||rate===null?null:value-basis*rate,oldest:pos.lots[0]?.date,recent:pos.lots.some((l:any)=>(Date.now()-Date.parse(l.date))/86400000<=90)};
  tradeHistory.push(h);
  if(q?.currency!==(india(pos.ticker)?'INR':'USD')){h.invalid=true;warnings.push(`${p.name} / ${h.ticker}: quote currency mismatch; reconcile market data.`);}
  if(shares<=1e-8)continue;
@@ -79,8 +82,8 @@ export function assess(h:any,p:any,f:Fundamentals|undefined){
  else if(!full){action='Review';reason.push('There is not enough comparable financial information to recommend buying more or selling.','Check the company’s financial health, valuation and growth outlook before deciding.');}
  else{
  confidence='Screened';reason.push(`Latest annual evidence (${f.date}): revenue growth ${pct(f.revenueGrowth)}, earnings growth ${pct(f.earningsGrowth)}, ROE ${pct(f.roe)}.`);
- if(!bank&&f.cashConversion!<.6){if(h.recent){action='Watch';reason.push('Operating cash flow is below 60% of reported profit. These shares were bought recently; check the latest results and your reasons for owning the company before selling.');}else{action='Exit review';reason.push('Operating cash flow is below 60% of reported earnings. Jarvis flags this as a serious accounting concern; verify the statements before an exit.');}}
- else if(!bank&&f.cashConversion!<.8&&h.weight>5){action=h.recent?'Watch':'Trim review';reason.push('Operating cash flow is below 80% of reported profit, and this holding is more than 5% of the portfolio. Check the accounts before deciding whether to sell part of it.');}
+ if(!bank&&f.cashConversion!<.6){if(h.recent){action='Watch';reason.push('Operating cash flow is below 60% of reported profit. These shares were bought recently; check the latest results and your reasons for owning the company before selling.');}else{action='Thesis review';reason.push('Operating cash flow is below 60% of reported earnings. Jarvis flags this as a serious accounting concern. It is not a sell signal by itself: the daily AI review checks whether the investment case is broken.');}}
+ else if(!bank&&f.cashConversion!<.8&&h.weight>5){action=h.recent?'Watch':'Thesis review';reason.push('Operating cash flow is below 80% of reported profit, and this holding is more than 5% of the portfolio. It is not a sell signal by itself: the daily AI review checks the accounts against the investment case.');}
  else if(!bank&&f.revenueGrowth!>15&&f.earningsGrowth!>15&&f.roe!>15&&f.peg!==null&&f.peg<1.5&&f.fcf!>0&&f.debtEquity!>=0&&f.debtEquity!<1&&f.cashConversion!>=.8&&h.weight<10){action='Add candidate';category='GARP';reason.push(`GARP screen passes: PEG ${f.peg.toFixed(2)} < 1.5, positive FCF and debt/equity ${f.debtEquity!.toFixed(2)}. Consider only after confirming forward visibility and governance.`);}
  else{reason.push(h.recent?'These shares were bought recently. Review the holding after the next results.':'There is no confirmed reason to sell or buy more at present. Keep monitoring the company.');}
  }
@@ -107,7 +110,7 @@ export function holdingDecision(h:any,sc:Scorecard,reason:string[],risk:string[]
  const accounting=eq?.status==='pass'?'Earnings-quality check passed':eq?.status==='fail'?'Earnings-quality concern':eq?.status==='deferred'?'Financial-sector due diligence required':'Not assessed';
  const category=failed.length?'Quality concern':sc.status==='eligible'?'Jarvis quality':'Quality watchlist';
  let action='Hold';
- if(sc.severe.length){action=h.recent?'Watch':'Exit review';reason.push(...sc.severe,h.recent?'These shares were bought recently; confirm the latest results before selling.':'Verify the statements and the investment case before deciding on an exit.');}
+ if(sc.severe.length){action=h.recent?'Watch':'Thesis review';reason.push(...sc.severe,h.recent?'These shares were bought recently; confirm the latest results before selling.':'Not a sell signal by itself: the daily AI review checks whether this breaks the investment case. An exit needs a confirmed capital-preservation event.');}
  else if(failed.some(g=>g.id==='solvency'||g.id==='earningsQuality')){action='Watch';reason.push(...failed.map(g=>`${g.label}: ${g.detail}`),'No additions while this fails. It is not a sell signal by itself; check whether your reason for owning the company still holds.');}
  else if(failed.length){reason.push(...failed.map(g=>`${g.label}: ${g.detail}`),'Keep holding, but do not add while this mandatory check fails.');}
  else if(unknown.length){action='Review';reason.push(...unknown.map(g=>`${g.label}: ${g.detail}`));}
@@ -115,7 +118,7 @@ export function holdingDecision(h:any,sc:Scorecard,reason:string[],risk:string[]
  else if(h.weight>RULES.single){reason.push(`Position is ${h.weight.toFixed(1)}%: above the 15% cap but inside the ${RULES.trimTrigger}% trim band. No additions.`);}
  else if(h.weight<10){action='Add candidate';reason.push(sc.gates.some(g=>g.status==='deferred')?'Initial numerical screen passed. Sector evidence, the forward return hurdle and the enforced buy ceiling are checked against the current company review before adding.':`Initial financial screen passed${sc.warningCount?` with ${sc.warningCount} warning${sc.warningCount===1?'':'s'}`:''}. The current company case, forward return hurdle and enforced buy ceiling must also support adding.`);}
  else reason.push('Initial numerical screen passed. The position is already near its 10% addition target; research and valuation checks still apply.');
- if(action!=='Exit review')for(const w of warnings.slice(0,3))risk.push(`${w.label}: ${w.detail}`);
+ if(action!=='Thesis review')for(const w of warnings.slice(0,3))risk.push(`${w.label}: ${w.detail}`);
  return {action,confidence:'Jarvis gates',accounting,category};
 }
 export function deployment(portfolio:any,holdings:any[],budget:number,market:string){

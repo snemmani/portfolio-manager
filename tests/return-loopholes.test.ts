@@ -18,12 +18,13 @@ function review(intr:any,y5=300,y3=200,researchedAt=Date.now()){const r:any=stor
  // Newer statements on the candidate still force a refresh.
  assert.deepEqual(fundamentalScope(snap,{candidates:[{...cand,metrics:{statementDate:'2999-03-31'}}]},{[T]:r},undefined,2,[],{}).map((s:any)=>s.ticker),[T]);}
 
-// 2. FX movement does not invalidate a reconciled forecast; a changed statement model still does.
+// 2. FX movement and formula-model changes do not invalidate a reconciled forecast (the formula is advisory).
 {const fx=(rate:number,eps=1)=>({...op,value:Math.round(1.2*rate*100)/100,statementValue:1.2,statementCurrency:'USD',inputs:{...op.inputs,earningsPerShare:eps}});
  const r=review(fx(83));
  for(const rate of [82,83.4,85,90])assert(returnPotential(50,fx(rate),r,'INR').known,'FX tick '+rate);
- assert(!returnPotential(50,fx(83,2),r,'INR').known,'changed statement inputs invalidate the forecast');
- assert(!returnPotential(50,{...fx(83),statementValue:1.3},r,'INR').known,'changed statement value invalidates the forecast');
+ // With an advisory formula valuation, its inputs no longer anchor the forecast; new statements still force a refresh (above).
+ assert(returnPotential(50,fx(83,2),r,'INR').known,'changed formula inputs do not invalidate an advisory cross-check');
+ assert(returnPotential(50,{...fx(83),statementValue:1.3},r,'INR').known,'a changed formula value does not invalidate the forecast');
  // Unconverted models keep their historical key (stored reviews remain valid).
  assert.equal(codeModelKey(op),JSON.stringify({value:100,currency:'INR',binding:true,inputs:Object.fromEntries(Object.entries(op.inputs).sort(([a],[b])=>a.localeCompare(b)))}));}
 
@@ -32,11 +33,11 @@ function review(intr:any,y5=300,y3=200,researchedAt=Date.now()){const r:any=stor
   const m:any={revenueCagr:(a*7919%1000)/10-20,earningsCagr:(a*104729%1000)/10-20,roeMedian:(a*31%600)/10,bookPerShare:1+a%500,eps:.01+a%50,roceMedian:(a*13%1200)/10};
   const iv=intrinsicValue(m,market,fin);if(!iv)continue;n++;assert(codeFutureValue(iv,5)!==null&&codeFutureValue(iv,3)!==null,JSON.stringify(iv.inputs));}
  assert(n>5000);
- const bad={...op,inputs:{...op.inputs,startGrowthPct:35}},x=returnPotential(50,bad,review(bad,1000,600),'INR');
- assert(x.codeUnsupported&&!x.known&&!x.passes,'research alone cannot qualify when the binding code model cannot cross-check it');
+ const bad={...op,inputs:{...op.inputs,startGrowthPct:35}},x=returnPotential(50,bad,review(bad,300,200),'INR');
+ assert(!x.codeUnsupported&&x.known,'an unrollable advisory formula model does not block a reconciled research forecast');
  assert(returnPotential(50,{...bad,binding:false},review({...bad,binding:false},300,200),'INR').passes,'indicative models remain research-only');
  const cand={ticker:T,currency:'INR',price:50,status:'eligible',scorecard:{intrinsic:bad},metrics:{}};
- assert(!cashResearchCandidates({holdings:[],portfolios:[{name:'P',complete:true,cash:1e6,value:1e7}],fx:83},{candidates:[cand]},{},{})[0].researchEligible,'no AI research spent on an unrollable model');}
+ assert(cashResearchCandidates({holdings:[],portfolios:[{name:'P',complete:true,cash:1e6,value:1e7}],fx:83},{candidates:[cand]},{},{})[0].researchEligible,'an unrollable advisory formula model does not stop research');}
 
 // 4. Forecasts implying more than 35%/yr from today's base value are rejected, in the gate and the contract.
 {const base=108,limit5=base*Math.pow(1+RETURN_POLICY.maxForecastCagr,5);

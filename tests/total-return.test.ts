@@ -50,13 +50,17 @@ const at=(r:any)=>Date.parse(r.researchedAt);
  const uncapped=review({year5Value:180,year5Eps:10,exitPe:18,historicalMedianPe:25});
  assert(!returnPotential(80,null,uncapped,'INR',at(uncapped)).peCapped);}
 
-// 4. Bear floor: the five-year bear case must return the capital.
+// 4. Bear floor: the five-year bear case may lose at most 1% a year.
 {const r=review({year5Value:400,year5BearValue:90});
  const x=returnPotential(100,null,r,'INR',at(r));
  assert(x.known&&x.passesHurdle&&!x.bearProtected&&!x.passes);
- assert.equal(x.ceiling,90,'The ceiling is the lower of the hurdle and bear-case limits');
+ assert.equal(RETURN_POLICY.bearFloor,-0.01,'The bear case may lose at most 1% a year');
+ assert.equal(x.ceiling,Math.floor(90/Math.pow(.99,5)*100)/100,'The ceiling is the lower of the hurdle and bear-case limits (bear may lose 1%/yr)');
  assert.match(x.reason,/bear case/i);
- assert(returnPotential(90,null,r,'INR',at(r)).passes,'At the bear-protected ceiling the gate passes');
+ assert(returnPotential(x.ceiling!,null,r,'INR',at(r)).passes,'At the bear-protected ceiling the gate passes');
+ const mild=returnPotential(92,null,r,'INR',at(r));
+ assert(mild.passes&&mild.scenarios[1].bearCagr!<0&&mild.scenarios[1].bearCagr!>=-0.01,'A bear case losing under 1% a year is tolerated');
+ assert(!returnPotential(95,null,r,'INR',at(r)).bearProtected,'A bear case losing more than 1% a year still blocks');
  const policy={fundamentalPolicy:FUNDAMENTAL_POLICY,fundamentalReviews:{[T]:r}};
  assert.equal(fundamentalCheck(policy,T,100).status,'valuation','Bear-case failure waits for a lower price like a valuation ceiling');
  const missing=review({year5BearValue:null});assert(!returnPotential(50,null,missing,'INR',at(missing)).known,'A bear case is required');
@@ -68,7 +72,7 @@ for(let i=1;i<=3000;i++){
  const r=review({year5Value:y5,year5BearValue:Math.min(bear,y5),dividendPerShare:dps,year5Eps:eps,exitPe:pe,historicalMedianPe:median,peAtReview:i%3?null:10+i%30},currency);
  const x=returnPotential(10+i%150,null,r,currency,at(r));if(!x.known)continue;
  if(x.ceiling!>0){const c=returnPotential(x.ceiling,null,r,currency,at(r));assert(c.passes,'ceiling '+i);}
- if(x.passes){assert(x.scenarios[1].cagr!>=hurdleFor(currency)-1e-12);assert(x.scenarios[1].bearCagr!>=-1e-12);}
+ if(x.passes){assert(x.scenarios[1].cagr!>=hurdleFor(currency)-1e-12);assert(x.scenarios[1].bearCagr!>=RETURN_POLICY.bearFloor-1e-12);}
 }
 
 // 6. Legacy forecasts cannot authorise a buy and say why.

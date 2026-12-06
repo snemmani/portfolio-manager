@@ -10,7 +10,7 @@ export function cashResearchCandidates(snapshot:any,discovery:any,reviews:any,re
   const priceINR=c.currency==='USD'?c.price*snapshot.fx:c.price;
   const fits=portfolios.filter((p:any)=>Number.isFinite(priceINR)&&priceINR>0&&Math.min(p.cash,Number.isFinite(request.budget)?request.budget:p.cash,p.value*.05)>= (c.currency==='INR'?priceINR:priceINR*.0001));
   const check=fundamentalCheck({...discovery,fundamentalPolicy:FUNDAMENTAL_POLICY,fundamentalReviews:reviews},c.ticker,c.price,c.metrics?.statementDate);
-  // A price above the binding formula value cannot pass whatever research finds; it re-enters the queue when the price falls.
+  // With an advisory formula valuation (CODE_MODEL_ROLE) research can still change the outcome for stocks priced above it.
   const bound=formulaBound(c.price,c.currency,c.scorecard?.intrinsic);
   const potential=returnPotential(c.price,c.scorecard?.intrinsic,reviews[c.ticker],c.currency),researchEligible=check.status!=='reject'&&!potential.codeUnsupported&&(!potential.known||potential.passes)&&researchCanChangeOutcome(bound);
   const r=reviews[c.ticker],recentAttempt=!!r&&Date.now()-Date.parse(r.researchedAt)<86400000;

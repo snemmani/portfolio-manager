@@ -85,7 +85,7 @@ export default function FrameworkView({}: ViewProps) {
             <LineChart className="size-3.5 text-info" /> Timing (satellite)
           </h3>
           <p className="text-sm leading-relaxed">
-            Buy-ins need a sign of support: holding a swing low or key average for three sessions, RSI recovering from oversold, or reclaiming the 50-day average. Trims need over-extension: 25% above the 200-day average, weekly RSI ≥ 75, daily RSI ≥ 75 at a 52-week high, or climax volume. One signal trims 10%; two or more trim 20%. Concentration trims above {RULES.trimTrigger}% are always proposed.
+            Buy-ins need a sign of support: holding a swing low or key average for three sessions, RSI recovering from oversold, or reclaiming the 50-day average. Sells happen for two reasons only. Satellite profit lock: after a gain of +100% (then +200%), two of four overheated signals arm a trim (price above its own usual five-year 200-day range and at least 25% above it, weekly RSI ≥ 75, daily RSI ≥ 75 at a 52-week high, climax volume); the trim of 25% is taken at the first close below the 50-day average, and half of the peak holding is always kept. Core holdings are never trimmed for profit. Thesis break: a daily AI news review checks headlines against each thesis and your exit notes; an exit is proposed only for a capital-preservation event confirmed by an exchange or regulator filing. Concentration trims above {RULES.trimTrigger}% are always proposed.
           </p>
         </Panel>
 
