@@ -17,7 +17,7 @@ export default function FrameworkView({}: ViewProps) {
     ['Return on capital', `Median ROCE of at least ${THRESHOLDS.roceMin}% over the available years. Lenders: median ROE ≥ ${THRESHOLDS.roeMinFinancial}% or median ROA ≥ ${THRESHOLDS.roaMinFinancial}%.`],
     ['Annualised total return', `At least ${RETURN_POLICY.hurdles.INR*100}% a year (India) or ${RETURN_POLICY.hurdles.USD*100}% (US) projected total return over five years: price target plus dividends after a ${RETURN_POLICY.dividendTax*100}% tax haircut. The target is capped at year-5 EPS × the lower of the forecast exit P/E and the higher of today's and the historical median P/E. The five-year bear case must return the capital. Blocks when projection inputs are missing. A forecast is not a guarantee.`],
     ['Margin of safety', 'Price at or below the lowest of the code valuation, researched maximum entry and the five-year return entry ceiling (hurdle and bear-case limits).'],
-    ['Position and sector caps', `${RULES.single}% per stock (trim once above ${RULES.trimTrigger}%), 25% cyclical, 20% commodity, 15% Category C, household single-stock 15%.`],
+    ['Position and sector caps', `${RULES.single}% per stock (trim once above ${RULES.trimTrigger}%), 25% cyclical, 20% commodity, ${RULES.financials}% financials, 15% Category C, household single-stock 15%.`],
     ['No serious red flag', `Fraud, regulator action, auditor resignation, default, insolvency, promoter-pledge invocation, trading suspension and similar. Coverage must be under ${THRESHOLDS.eventCoverageHours} hours old.`],
   ];
   const warnings = [

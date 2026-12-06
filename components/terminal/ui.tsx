@@ -40,11 +40,19 @@ const SIGNAL: Record<string, string> = {
   Watch: 'bg-warn-soft text-warn border-warn/30',
   'Add candidate': 'bg-warn-soft text-warn border-warn/30',
   'Screened — review needed': 'bg-warn-soft text-warn border-warn/30',
-  Buy: 'bg-gain-soft text-gain border-gain/30',
-  Hold: 'bg-info-soft text-info border-info/30',
+  Buy: 'bg-brand-soft text-brand border-brand/40',
+  Hold: 'border-transparent bg-transparent px-0 font-normal text-muted-foreground',
   Locked: 'bg-raised text-muted-foreground border-line',
   Review: 'bg-raised text-muted-foreground border-line',
+  // Decision tiers: act (filled marigold), buy (brand), wait (outline), hold (plain text).
+  Act: 'bg-warn-soft text-warn border-warn/40 font-bold',
+  Wait: 'border-line-strong bg-transparent font-medium text-foreground',
 };
+/** Maps a decision summary's group to its badge tier. */
+export function decisionSignal(decision: any): string {
+  const group = decision?.group;
+  return group === 'attention' ? 'Act' : group === 'buy' ? 'Buy' : group === 'wait' ? 'Wait' : 'Hold';
+}
 export function SignalBadge({ action, label, title, className }: { action: string; label?:string;title?:string;className?: string }) {
   return (
     <span title={title} className={cn('inline-flex min-h-5 max-w-full items-center rounded-sm border px-1.5 py-0.5 text-[11px] font-semibold leading-tight', SIGNAL[action] || 'border-line bg-raised text-muted-foreground', className)}>

@@ -23,6 +23,14 @@ plan=planDiscovery(portfolio,holdings,5000,'India',{...discovery,candidates:[{..
 plan=planDiscovery(portfolio,holdings,5000,'US',discovery,ideas);assert.equal(plan.allocations.length,0);
 const commodityIdea={...ideas[0],category:'C'};
 plan=planDiscovery(portfolio,[{...holdings[0],sector:'Commodities',value:1900}],5000,'India',{...discovery,candidates:[{...candidate,sector:'Commodities',category:'C'}]},[commodityIdea]);assert.equal(plan.allocations.length,0);
+// Financials cap (35%): existing financials at 3,400 of 10,000 leave 100 of room, below the 5% minimum position.
+// (A supplied company check stands in for a supported lender review, so only the sizing rules are exercised.)
+const finIdea={...ideas[0]},finCheck={checkNew:()=>({clear:true,status:'supported',reason:'Supported.',review:null,positionCapPct:15} as any)};
+plan=planDiscovery(portfolio,[{...holdings[0],sector:'Financials',value:3400}],5000,'India',{...discovery,candidates:[{...candidate,sector:'Financials'}]},[finIdea],finCheck);assert.equal(plan.allocations.length,0,'Financials cap blocks the entry');assert.match(plan.skipped[0].reason,/Financials exposure cap \(35%\)/);
+plan=planDiscovery(portfolio,[{...holdings[0],sector:'Financials',value:2000}],5000,'India',{...discovery,candidates:[{...candidate,sector:'Financials'}]},[finIdea],finCheck);assert.equal(plan.allocations.length,1,'Room under the financials cap still allows a position');assert.ok(plan.allocations[0].amount<=1500);
+// Held-company sectors from the screener are kept only when well formed.
+assert.deepEqual(validateDiscovery({...raw,heldSectors:{'SARDAEN.NS':{sector:'Commodities',industry:'Steel'},'BAD.NS':{sector:'Crypto'},'bad ticker':{sector:'Financials'}}},snapshot).heldSectors,{'SARDAEN.NS':{sector:'Commodities',industry:'Steel'}});
+assert.deepEqual(validateDiscovery(raw,snapshot).heldSectors,{});
 const us={...candidate,ticker:'NEW',market:'US',currency:'USD',price:30};
 plan=planDiscovery(portfolio,holdings,5000,'US',{...discovery,fx:80,candidates:[us]},[{...ideas[0],ticker:'NEW',market:'US'}]);assert.equal(plan.allocations[0].quantity,.4166);assert.ok(plan.allocations[0].amount<=1000);
-console.log('PASS: candidate provenance, duplicate/held rejection, stale gates, model whitelist, low-conviction cap, whole/fractional sizing, reserves, FX, price gaps and commodity caps.');
+console.log('PASS: candidate provenance, duplicate/held rejection, stale gates, model whitelist, low-conviction cap, whole/fractional sizing, reserves, FX, price gaps, commodity and financials caps, held-company sectors.');

@@ -1,10 +1,11 @@
+import {ledgerReturns} from './xirr';
 import {quoteFreshness} from './exchange-calendar';
 import {dataTimeout} from './data-budget';
 import {SERIES_FIELDS,type AnnualRow} from './jarvis-gates';
 import {revision,ledgerRows} from './review-values';
 import {ValueCache} from './request-cache';
 import {withTrades} from './trade-store';
-import { ledger, assess, type Quote, type Fundamentals, type Row, RULES } from './engine';
+import { ledger, assess, cleanHeldSectors, type HeldSectors, type Quote, type Fundamentals, type Row, RULES } from './engine';
 type Env={NOCODB_TOKEN?:string;CF_ACCESS_CLIENT_ID?:string;CF_ACCESS_CLIENT_SECRET?:string};
 const cache=new ValueCache();
 function cached<T>(key:string,ttl:number,fn:()=>Promise<T>):Promise<T>{return cache.get(key,ttl,fn);}
@@ -47,21 +48,28 @@ export async function fundamentals(ticker:string,price:number|null,priceCurrency
  return {series,statementRate:rate,shares,date,currency,roe:ratio(ni,equity!==null&&oldEquity!==null?(equity+oldEquity)/2:equity)!==null?ratio(ni,equity!==null&&oldEquity!==null?(equity+oldEquity)/2:equity)!*100:null,revenueGrowth:growth('TotalRevenue'),earningsGrowth:eg,cashConversion:ratio(val('OperatingCashFlow'),ni),debtEquity:ratio(val('TotalDebt'),equity),fcf:val('FreeCashFlow'),eps:nativeEPS,bookPerShare:nativeBook,pe,pb:price&&nativeBook!==null&&nativeBook>0?price/nativeBook:null,peg:pe!==null&&eg!==null&&eg>0?pe/eg:null,fresh:Number.isFinite(Date.parse(date))&&Date.now()-Date.parse(date)>=0&&Date.now()-Date.parse(date)<550*86400000};
  }catch{return {...empty,error:'Fundamentals feed unavailable'};}
 }
-async function baseDashboard(env:Env){return cached('dashboard',60000,async()=>{
+/** Sectors the market screener published for held companies (fills gaps in the reviewed SECTORS map). */
+async function heldSectors(env:any):Promise<HeldSectors>{
+ try{const row=await env.DB?.prepare("SELECT json_extract(discovery_json,'$.heldSectors') AS sectors FROM market_state WHERE id='local'").first();return cleanHeldSectors(JSON.parse(row?.sectors||'null'));}catch{return {};}
+}
+async function baseDashboard(env:Env,sectors:HeldSectors={}){return cached('dashboard',60000,async()=>{
  const rows=await records(env);const ledgerRevision=await revision(ledgerRows(rows));const tickers=[...new Set(rows.filter(r=>r.Ticker&&r.Ticker!=='CASH').map(r=>r.Ticker.trim().toUpperCase()))];
  const prices=await mapLimit([...tickers,'USDINR=X','^NSEI','^BSESN','^GSPC'],quote);const quotes=Object.fromEntries(prices.map(q=>[q.ticker,q]));const fxQuote=quotes['USDINR=X'];const fx=fxQuote.price&&!fxQuote.stale?fxQuote.price:null;
- const book=ledger(rows,quotes,fx);await Promise.all(book.tradeHistory.map(async(h:any)=>{h.historyKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(h.historyKey)))).map(n=>n.toString(16).padStart(2,'0')).join('');}));const openTickers=[...new Set([...book.holdings,...book.tradeHistory.filter((h:any)=>h.lastSell&&!h.boughtAfterSale).sort((a:any,b:any)=>b.lastSell.localeCompare(a.lastSell)).slice(0,50)].map(h=>h.ticker))];
+ const book=ledger(rows,quotes,fx,sectors);await Promise.all(book.tradeHistory.map(async(h:any)=>{h.historyKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(h.historyKey)))).map(n=>n.toString(16).padStart(2,'0')).join('');}));const openTickers=[...new Set([...book.holdings,...book.tradeHistory.filter((h:any)=>h.lastSell&&!h.boughtAfterSale).sort((a:any,b:any)=>b.lastSell.localeCompare(a.lastSell)).slice(0,50)].map(h=>h.ticker))];
  const fs=await mapLimit(openTickers,async t=>[t,await fundamentals(t,quotes[t]?.price||null,quotes[t]?.currency||'INR',fx)] as const);const f=Object.fromEntries(fs);
  const holdings=book.holdings.map(h=>assess(h,book.portfolios.find(p=>p.name===h.portfolio),f[h.ticker]));
+ // Money-weighted returns from the ledger's dated cash flows (visible portfolios only).
+ const returns=ledgerReturns(rows,book.portfolios,fx);for(const p of book.portfolios as any[])p.returns=returns.portfolios[p.name];(book.totals as any).returns=returns.household;
  const warnings=[...book.warnings];if(fx===null)warnings.push('Fresh USD/INR unavailable. USD holdings are excluded from INR totals and trade sizing is blocked.');if(book.totals.unpriced)warnings.push(`${book.totals.unpriced} holding(s) cannot be valued. Totals are partial, not zero-value positions.`);
  const limited=holdings.filter(h=>h.quote?.freshness&&!h.quote.freshness.calendarCovered);if(limited.length)warnings.push('Exchange holiday calendar coverage is unavailable for the current year; quote checks use weekdays until the reviewed calendar is updated.');
  const stale=holdings.filter(h=>h.quote?.stale);if(stale.length)warnings.push(`${stale.length} holding price(s) are older than the expected exchange session or delayed-feed allowance. Refresh market data before trading.`);
+ const unclassified=[...new Set(holdings.filter((h:any)=>h.sector==='Unclassified'&&!h.nonDiscretionary).map((h:any)=>h.ticker))];if(unclassified.length)warnings.push(`${unclassified.length} holding(s) have no sector yet (${unclassified.slice(0,6).join(', ')}): the cyclical, commodity and financials caps cannot count them until the next market screen classifies them.`);
  const hidden=new Set((book.hiddenPortfolios||[]).map((p:any)=>p.name));
  const recent=rows.filter((r:any)=>!hidden.has(r.Portfolio)).sort((a,b)=>(b.Date||'').localeCompare(a.Date||'')||b.Id-a.Id).slice(0,30);
- const cyclical=book.holdings.filter(h=>['Industrials','Commodities'].includes(h.sector)).reduce((s,h)=>s+(h.value||0),0);const commodity=book.holdings.filter(h=>h.sector==='Commodities').reduce((s,h)=>s+(h.value||0),0);
- return {asOf:new Date().toISOString(),ledgerRevision,nextRefreshSeconds:60,recordCount:rows.length,source:'NocoDB · PortfolioTransactions',jarvisCommit:'5750d4bf5e7187eb052129e8e282c53edaf35cdf',...book,holdings,tradeHistory:book.tradeHistory.map((h:any)=>assess({...h,weight:h.weight??0},book.portfolios.find(p=>p.name===h.portfolio),f[h.ticker])),warnings,recent,fx,fxTime:fxQuote.time,indices:['^NSEI','^BSESN','^GSPC'].map(t=>quotes[t]),rules:RULES,exposure:{cyclical:book.totals.value>0?cyclical/book.totals.value*100:null,commodity:book.totals.value>0?commodity/book.totals.value*100:null}};
+ const cyclical=book.holdings.filter(h=>['Industrials','Commodities'].includes(h.sector)).reduce((s,h)=>s+(h.value||0),0);const commodity=book.holdings.filter(h=>h.sector==='Commodities').reduce((s,h)=>s+(h.value||0),0);const financial=book.holdings.filter(h=>h.sector==='Financials').reduce((s,h)=>s+(h.value||0),0);
+ return {asOf:new Date().toISOString(),ledgerRevision,nextRefreshSeconds:60,recordCount:rows.length,source:'NocoDB · PortfolioTransactions',jarvisCommit:'5750d4bf5e7187eb052129e8e282c53edaf35cdf',...book,holdings,tradeHistory:book.tradeHistory.map((h:any)=>assess({...h,weight:h.weight??0},book.portfolios.find(p=>p.name===h.portfolio),f[h.ticker])),warnings,recent,fx,fxTime:fxQuote.time,indices:['^NSEI','^BSESN','^GSPC'].map(t=>quotes[t]),rules:RULES,exposure:{cyclical:book.totals.value>0?cyclical/book.totals.value*100:null,commodity:book.totals.value>0?commodity/book.totals.value*100:null,financials:book.totals.value>0?financial/book.totals.value*100:null}};
  });}
 
-export async function dashboard(env:Env){return withTrades(env,await baseDashboard(env));}
+export async function dashboard(env:Env){return withTrades(env,await baseDashboard(env,await heldSectors(env)));}
 
 export function invalidateDashboard(){cache.delete('dashboard');}

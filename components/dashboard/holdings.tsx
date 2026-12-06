@@ -15,15 +15,25 @@ export default function HoldingsView({ data, portfolio, setSelected }: ViewProps
   const holdings = useHoldings(data, portfolio);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
+  const [byCompany, setByCompany] = useState(true);
+  const household = portfolio === 'All portfolios';
+  const grouped = household && byCompany;
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const h of holdings) c[h.decision?.group||'wait'] = (c[h.decision?.group||'wait'] || 0) + 1;
+    const seen = new Set<string>();
+    for (const h of holdings) {
+      const g = h.decision?.group || 'wait';
+      if (grouped && seen.has(g + ':' + h.ticker)) continue;
+      seen.add(g + ':' + h.ticker);
+      c[g] = (c[g] || 0) + 1;
+    }
     return c;
-  }, [holdings]);
+  }, [holdings, grouped]);
 
   const visible = filter === 'All' ? holdings : holdings.filter((h: any) => h.decision?.group === filter);
   const value = visible.reduce((n: number, h: any) => n + (h.value || 0), 0);
+  const companies = new Set(visible.map((h: any) => h.ticker)).size;
 
   const csv = () => {
     const q = search.toLowerCase();
@@ -45,10 +55,17 @@ export default function HoldingsView({ data, portfolio, setSelected }: ViewProps
   return (
     <Panel
       title="Your holdings"
-      meta={`${visible.length} · ${inr(value)}`}
+      meta={grouped ? `${companies} companies · ${visible.length} holdings · ${inr(value)}` : `${visible.length} · ${inr(value)}`}
       flush
       actions={
         <>
+          {household && (
+            <Segmented
+              value={byCompany ? 'company' : 'holding'}
+              onChange={(v) => setByCompany(v === 'company')}
+              options={[{ value: 'company', label: 'By company' }, { value: 'holding', label: 'By portfolio' }]}
+            />
+          )}
           <label className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -68,11 +85,11 @@ export default function HoldingsView({ data, portfolio, setSelected }: ViewProps
         <Segmented
           value={filter}
           onChange={setFilter}
-          options={[{ value: 'All', label: 'All', count: holdings.length }, ...FILTERS.map(([value,label]) => ({ value,label,count:counts[value]||0 }))]}
+          options={[{ value: 'All', label: 'All', count: grouped ? new Set(holdings.map((h: any) => h.ticker)).size : holdings.length }, ...FILTERS.map(([value,label]) => ({ value,label,count:counts[value]||0 }))]}
           className="flex-nowrap"
         />
       </div>
-      <HoldingsGrid holdings={visible} onSelect={setSelected} search={search} />
+      <HoldingsGrid holdings={visible} onSelect={setSelected} search={search} grouped={grouped} householdValue={data?.totals?.value} />
     </Panel>
   );
 }

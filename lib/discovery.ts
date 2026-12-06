@@ -3,7 +3,7 @@ import {eventSafetyFor} from './event-policy';
 import {recheckCandidate} from './discovery-review';
 import {screenEvidence} from './screen-evidence';
 import {purchaseLimit} from './buy-ceiling';
-import { isStale, RULES } from './engine';
+import { isStale, RULES, cleanHeldSectors } from './engine';
 export function validateDiscovery(discovery:any,snapshot:any){
  if(!discovery||!Array.isArray(discovery.candidates)||discovery.candidates.length>2000||!Array.isArray(discovery.screens)||discovery.screens.length>30||!Array.isArray(discovery.errors)||discovery.errors.length>200)throw Error('Invalid discovery payload');
  if(!Number.isFinite(Date.parse(discovery.asOf))||Math.abs(Date.now()-Date.parse(discovery.asOf))>6*3600000)throw Error('Discovery is stale');
@@ -23,7 +23,7 @@ export function validateDiscovery(discovery:any,snapshot:any){
  if(status==='eligible'&&(c.sector==='Financials'||m.revenue_growth_yoy===null||m.revenue_growth_yoy===undefined||m.earnings_growth_yoy===null||m.earnings_growth_yoy===undefined||m.cash_conversion_ratio===null||m.cash_conversion_ratio===undefined)){status='watchlist';gateReasons.push('Required financial or banking checks are incomplete.');}
  return recheckCandidate({...c,metrics:m,status,gateReasons,sourceUrl:'https://finance.yahoo.com/quote/'+encodeURIComponent(c.ticker)+'/'},discovery.criteriaVersion==='jarvis-paginated-v2');
  });
- return {...discovery,candidates};
+ return {...discovery,candidates,heldSectors:cleanHeldSectors(discovery.heldSectors)};
 }
 export function validateIdeas(ideas:any,snapshot:any){
  if(ideas===undefined)return [];
@@ -54,7 +54,7 @@ export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:
  if(!Number.isFinite(portfolio.value)||portfolio.value<=0||!Number.isFinite(portfolio.cash))return {budget:0,reserve:0,allocations,skipped,reason:'A finite portfolio value and cash balance are required.'};
  if(!portfolio.complete)return {budget:available,reserve:available,allocations,skipped,reason:'Unpriced holdings prevent reliable sizing.'};
  const own=holdings.filter(h=>h.portfolio===portfolio.name),combined=discovery?.combinedTotal||holdings[0]?.combinedTotal||portfolio.value;
- let cyclical=own.filter(h=>['Industrials','Commodities'].includes(h.sector)).reduce((s,h)=>s+(h.value||0),0),commodity=own.filter(h=>h.sector==='Commodities').reduce((s,h)=>s+(h.value||0),0),valueCategory=own.filter(h=>h.category==='C').reduce((s,h)=>s+(h.value||0),0);
+ let cyclical=own.filter(h=>['Industrials','Commodities'].includes(h.sector)).reduce((s,h)=>s+(h.value||0),0),commodity=own.filter(h=>h.sector==='Commodities').reduce((s,h)=>s+(h.value||0),0),valueCategory=own.filter(h=>h.category==='C').reduce((s,h)=>s+(h.value||0),0),financial=own.filter(h=>h.sector==='Financials').reduce((s,h)=>s+(h.value||0),0);
  const candidates=selected.filter((i,index)=>i.decision==='enter'&&!own.some(h=>h.ticker===i.ticker)&&selected.findIndex(x=>x.ticker===i.ticker&&x.decision==='enter')===index).map(i=>{const c=discovery?.candidates?.find((c:any)=>c.ticker===i.ticker);return c?{...c,idea:i,isNew:true,existingValue:0,aggregateValue:holdings.filter(h=>h.ticker===c.ticker).reduce((sum,h)=>sum+(h.value||0),0),fx:c.currency==='INR'?1:discovery.fx}:null}).filter(Boolean);
  for(const h of own.filter(h=>h.action==='Add candidate'&&h.currency===(market==='India'?'INR':'USD')&&!h.nonDiscretionary)){
  const review=(discovery?.holdingRecommendations||[]).find((r:any)=>r.portfolio===portfolio.name&&r.ticker===h.ticker);
@@ -89,6 +89,7 @@ export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:
  if(c.idea.conviction==='low')cap=Math.min(cap,Math.max(0,portfolio.value*.05-c.existingValue));
  if(['Industrials','Commodities'].includes(c.sector))cap=Math.min(cap,Math.max(0,portfolio.value*.25-cyclical));
  if(c.sector==='Commodities')cap=Math.min(cap,Math.max(0,portfolio.value*.20-commodity));
+ if(c.sector==='Financials')cap=Math.min(cap,Math.max(0,portfolio.value*RULES.financials/100-financial));
  if(c.category==='C')cap=Math.min(cap,Math.max(0,portfolio.value*.15-valueCategory));
  const shadowLimit=options?.additionLimit?.(c);
  if(shadowLimit)cap=Math.min(cap,Number.isFinite(shadowLimit.room)?Math.max(0,shadowLimit.room):0);
@@ -104,13 +105,14 @@ export function planDiscovery(portfolio:any,holdings:any[],budget:number,market:
  if(c.idea.conviction==='low')explain('Low-conviction cap (5%)',portfolio.value*.05-c.existingValue);
  if(['Industrials','Commodities'].includes(c.sector))explain('Cyclical exposure cap (25%)',portfolio.value*.25-cyclical);
  if(c.sector==='Commodities')explain('Commodity exposure cap (20%)',portfolio.value*.20-commodity);
+ if(c.sector==='Financials')explain(`Financials exposure cap (${RULES.financials}%)`,portfolio.value*RULES.financials/100-financial);
  if(c.category==='C')explain('Category C exposure cap (15%)',portfolio.value*.15-valueCategory);
  if(shadowLimit)explain(shadowLimit.reason,shadowLimit.room);
  if(c.currency==='INR'&&cap<unit)reasons.push(`One whole share costs ${inr(unit)}; only ${inr(cap)} can be allocated under these limits.`);
  else if(c.existingValue+amount<portfolio.value*minimumPct/100)reasons.push(`After share rounding, the position would be ${((c.existingValue+amount)/portfolio.value*100).toFixed(2)}%; at least ${minimumPct}% is required.`);
  skipped.push({ticker:c.ticker,reason:reasons.join(' '),reasons});continue;}
  allocations.push({researchWarnings:investment.warnings||[],researchPositionCapPct:researchCap,ticker:c.ticker,quantity,amount,price:c.price,currency:c.currency,category:c.category,reason:c.idea.thesis,isNew:c.isNew,sourceUrl:c.sourceUrl,quoteTime:c.quoteTime,buyLimit:limit});remaining-=amount;
- if(['Industrials','Commodities'].includes(c.sector))cyclical+=amount;if(c.sector==='Commodities')commodity+=amount;if(c.category==='C')valueCategory+=amount;
+ if(['Industrials','Commodities'].includes(c.sector))cyclical+=amount;if(c.sector==='Commodities')commodity+=amount;if(c.sector==='Financials')financial+=amount;if(c.category==='C')valueCategory+=amount;
  }
  return {budget:available,reserve:Math.max(0,remaining),allocations,skipped,reason:allocations.length?'Entry and addition plans from financial, cash and portfolio rules. Verify the thesis and current execution price before placing orders.':'Retain cash: no supported entry fits the financial, event, market, budget and exposure checks.'};
 }

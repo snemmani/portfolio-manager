@@ -10,6 +10,7 @@ import InvestmentDecision from '../investment-decision';
 import CashResearchQueue from '../cash-research-queue';
 import PurchaseCard from '../purchase-card';
 import BuyLimit from '../buy-limit';
+import { CashTable } from './cash-table';
 import DiscoveryCoverage from '../discovery-coverage';
 import InlineTradePlan from '../inline-trade-plan';
 import { allocationExplanations } from '../../lib/allocation-explanations';
@@ -21,7 +22,7 @@ import { candidateReview, discoveryCoverage } from '../../lib/discovery-review';
 import QueueResearchButton from '../research/queue-button';
 import { discoveryPriority } from '../../lib/recommendation-order';
 import { Panel, Segmented, Empty } from '../terminal/ui';
-import { px, symbol } from '../terminal/format';
+import { inr, px, symbol } from '../terminal/format';
 import { cn } from '@/lib/utils';
 import {screenEvidence} from '../../lib/screen-evidence';
 import {ruleIdeas} from '../../lib/event-policy';
@@ -37,7 +38,7 @@ const cashAmount = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR
 const field = 'h-8 min-w-0 w-full rounded-md border border-line bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const label = 'grid gap-1 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground';
 
-export default function DeployView({ data, portfolio, showExecution, navigate }: ViewProps) {
+export default function DeployView({ data, portfolio, showExecution, navigate, openPortfolio }: ViewProps) {
   const [budget, setBudget] = useState('');
   const [market, setMarket] = useState('India');
   const [status, setStatus] = useState<Status>('shortlist');
@@ -223,7 +224,14 @@ export default function DeployView({ data, portfolio, showExecution, navigate }:
         </div>
 
         {!plan ? (
-          <Empty>Choose a portfolio to calculate its cash plan.</Empty>
+          portfolios.length ? (
+            <div className="grid max-w-2xl gap-2 py-2">
+              <p className="px-3 text-sm">Choose a portfolio to calculate its cash plan. {inr(portfolios.reduce((n: number, x: any) => n + (Number(x.cash) || 0), 0))} is uninvested across {portfolios.length} portfolios.</p>
+              <CashTable portfolios={portfolios} onPlan={(name) => (openPortfolio ? openPortfolio('Deploy cash', name) : setPortfolio(name))} />
+            </div>
+          ) : (
+            <Empty>Choose a portfolio to calculate its cash plan.</Empty>
+          )
         ) : (
           <div className="grid min-w-0 grid-cols-1 gap-3 p-3">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

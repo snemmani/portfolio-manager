@@ -8,7 +8,7 @@ let seed=31177;const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4
 const time=Date.now()/1000,event={ok:true,checkedAt:new Date().toISOString(),issues:[],fingerprint:'clear'};
 for(let run=0;run<5000;run++){
  const value=10000+random()*1000000,cash=random()*value,p={name:'Test',value,cash,complete:true},budget=random()*value;
- const candidates=Array.from({length:1+Math.floor(random()*20)},(_,i)=>({ticker:'S'+i+'.NS',currency:'INR',market:'IN',category:random()<.3?'C':'B',sector:['Technology','Industrials','Commodities'][Math.floor(random()*3)],status:'eligible',price:1+random()*20000,quoteTime:time}));
+ const candidates=Array.from({length:1+Math.floor(random()*20)},(_,i)=>({ticker:'S'+i+'.NS',currency:'INR',market:'IN',category:random()<.3?'C':'B',sector:['Technology','Industrials','Commodities','Financials'][Math.floor(random()*4)],status:'eligible',price:1+random()*20000,quoteTime:time}));
  const ideas=candidates.map(c=>({portfolio:'Test',ticker:c.ticker,market:'IN',decision:'enter',targetWeightPct:5+random()*10,conviction:random()<.5?'low':'medium',thesis:'Numerical test'}));
  const d=reviewed({rulesBased:true,asOf:new Date().toISOString(),events:Object.fromEntries(candidates.map(c=>[c.ticker,event])),candidates,combinedTotal:value});
  const a=planDiscovery(p,[],budget,'India',d,ideas),total=a.allocations.reduce((s:any,x:any)=>s+x.amount,0);
@@ -16,7 +16,7 @@ for(let run=0;run<5000;run++){
  assert.equal(new Set(a.allocations.map((x:any)=>x.ticker)).size,a.allocations.length);
  for(const x of a.allocations){assert(Number.isFinite(x.quantity)&&Number.isInteger(x.quantity)&&x.quantity>0);assert(x.amount<=value*.15+1e-6);}
  const amount=(f:(c:any)=>boolean)=>a.allocations.filter((x:any)=>f(candidates.find(c=>c.ticker===x.ticker))).reduce((s:any,x:any)=>s+x.amount,0);
- assert(amount(c=>['Industrials','Commodities'].includes(c.sector))<=value*.25+1e-6);assert(amount(c=>c.sector==='Commodities')<=value*.20+1e-6);assert(amount(c=>c.category==='C')<=value*.15+1e-6);
+ assert(amount(c=>['Industrials','Commodities'].includes(c.sector))<=value*.25+1e-6);assert(amount(c=>c.sector==='Commodities')<=value*.20+1e-6);assert(amount(c=>c.category==='C')<=value*.15+1e-6);assert(amount(c=>c.sector==='Financials')<=value*.35+1e-6);
 }
 const p={name:'Test',value:10000,cash:5000,complete:true},c={ticker:'AAA.NS',market:'IN',currency:'INR',price:100,quoteTime:time,status:'eligible',sector:'Technology',category:'B'};
 const d=reviewed({rulesBased:true,asOf:new Date().toISOString(),events:{'AAA.NS':event},candidates:[c]}),idea={portfolio:'Test',ticker:c.ticker,market:'IN',decision:'enter',conviction:'medium',targetWeightPct:10,thesis:'Test'};

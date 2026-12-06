@@ -92,6 +92,8 @@ assert(intrinsicValue({...m,revenueCagr:60,earningsCagr:60},'IN',false)!.inputs.
 const ev=classifyEventIssues(['Results expected within 14 days: 2026-11-10','Ex-dividend event within 7 days: 2026-11-03','Possible material news: Buy, Sell, or Hold? Top Upgrades and Downgrades','Possible material news: SEBI bars promoters after forensic audit','Possible material news: Auditor resigns citing governance lapses','Possible material news: Company defaults on bond payment']);
 assert.equal(ev.serious.length,3);assert.deepEqual(ev.warnings.map(w=>w.id).sort(),['dividend','headlines','results-soon']);
 assert.equal(ev.warnings.find(w=>w.id==='dividend')!.weight,0,'Ex-dividend dates do not count');
+assert.equal(ev.warnings.find(w=>w.id==='headlines')!.weight,0,'News coverage alone does not shrink a position');
+assert.equal(ev.warnings.find(w=>w.id==='results-soon')!.weight,0,'An upcoming results date does not shrink a position');
 
 // 9. Holdings: a mandatory failure stops additions; exit review only for severe signals.
 const reasons:string[]=[],risks:string[]=[];

@@ -116,9 +116,12 @@ export default function DashboardShell({ initialView = 'Overview' }: { initialVi
   const portfolios = data?.portfolios || [];
   const decisions = useMemo(
     () =>
-      (data?.holdings || []).filter(
-        (h: any) => (portfolio === 'All portfolios' || h.portfolio === portfolio) && h.decision?.group==='attention',
-      ).length,
+      // Companies, not holdings: one company held in three portfolios is one decision.
+      new Set(
+        (data?.holdings || [])
+          .filter((h: any) => (portfolio === 'All portfolios' || h.portfolio === portfolio) && h.decision?.group === 'attention')
+          .map((h: any) => h.ticker),
+      ).size,
     [data, portfolio],
   );
 
@@ -158,6 +161,15 @@ export default function DashboardShell({ initialView = 'Overview' }: { initialVi
     setExecutionTarget(null);
     setMoreOpen(false);
     changeUrl(v, portfolio);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  function openPortfolio(v: string, name: string) {
+    setView(v);
+    setPortfolio(name);
+    setSelected(null);
+    setExecutionTarget(null);
+    setMoreOpen(false);
+    changeUrl(v, name);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
   function selectPortfolio(name: string) {
@@ -368,7 +380,7 @@ export default function DashboardShell({ initialView = 'Overview' }: { initialVi
             <ModuleBoundary key={view} name={view}>
               <Suspense fallback={<ModuleLoading />}>
                 <div>
-                  <View data={data} portfolio={portfolio} navigate={navigate} setSelected={setSelected} showExecution={showExecution} />
+                  <View data={data} portfolio={portfolio} navigate={navigate} setSelected={setSelected} showExecution={showExecution} openPortfolio={openPortfolio} />
                 </div>
               </Suspense>
             </ModuleBoundary>

@@ -1,3 +1,9 @@
+## Sector caps for held companies, financials cap and news as information (6 December 2026)
+
+- **Held companies keep their sector.** A holding's sector used to come only from the hard-coded `SECTORS` map in `lib/engine.ts`, so anything bought from discovery (for example SARDAEN, steel) was "Unclassified" and its value was left out of the cyclical and commodity caps. The market screener (`runner/discovery.py`) now publishes `heldSectors` for held companies, using the company's last screen, a 30-day cache, and at most eight Yahoo lookups per run. The snapshot fills the gaps in the reviewed map from it. Holdings still without a sector are listed in the portfolio warnings.
+- **Financials cap: 35% of a portfolio** (`RULES.financials`, roughly the sector's Nifty 50 weight). Like the cyclical and commodity caps, it limits new entries and additions; it never forces a sale. Banks, lenders, exchanges, asset managers and insurers all count.
+- **News coverage and results dates no longer reduce position size.** "Recent company headlines" and "Results due soon" are still shown, but they no longer count toward the warning total that caps a position at 3% or moves it to the watchlist. Serious headlines (fraud, regulator action, auditor exit, default…) still pause buying through the event gate.
+
 ## Total-return hurdle, exit-P/E cap, bear floor and forecast track record (13 November 2026)
 
 Purchase return policy is now `total-return-v3` (`lib/return-potential.ts`). Earlier `price-cagr-v2` forecasts stay as research history but cannot authorise a buy; scheduled research refreshes them under the new contract and the return card says so.

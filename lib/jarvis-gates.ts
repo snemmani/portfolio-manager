@@ -463,7 +463,9 @@ export function convictionCap(weightedWarnings:number){
 
 /**
  * Headlines that can break an investment case. Everything else in the news feed —
- * results dates, dividends, ratings chatter, generic "buy or sell?" stories — is a warning.
+ * results dates, dividends, ratings chatter, generic "buy or sell?" stories — is shown as information
+ * (weight 0): news coverage and an upcoming results date say nothing about the business, so they must not
+ * shrink a position or push it onto the watchlist. Serious headlines still pause buying via the event gate.
  */
 export const SERIOUS_EVENT=/\b(fraud\w*|forensic audit|probe[ds]?|investigat\w+|raid(?:s|ed)?|money laundering|whistle-?blower|insolvenc\w+|bankrupt\w*|chapter 11|nclt|defaults?|defaulted|auditors? (?:resign\w*|quit\w*|exit\w*)|resign\w* as auditor|restat(?:e|es|ed|ement)\w*|accounting (?:irregularit\w+|lapse\w*|fraud)|going concern|pledge\w* (?:invok\w+|rais\w+|increas\w+)|invok\w+ pledge\w*|delist\w*|trading (?:halt\w*|suspen\w+)|suspen\w+ (?:of )?trading|warning letter|import alert|sebi (?:order\w*|bars?|ban\w*|penal\w*)|sec (?:charges?|sues|probe)|sanction(?:s|ed)?)\b/i;
 
@@ -472,12 +474,12 @@ export function classifyEventIssues(issues:string[]|null|undefined):EventClassif
  const serious:string[]=[],warnings:GateWarning[]=[];let headlines=0;const sample:string[]=[];
  for(const issue of issues||[]){
   if(/^(?:All news sources unavailable|Company calendar (?:unavailable|contains))/i.test(issue))continue;
-  if(/^Results expected within/i.test(issue)){warnings.push(warn('results-soon','Results due soon',issue.replace(/^Results expected within 14 days: /,'Results expected around ')+'. Consider waiting for the numbers.'));continue;}
+  if(/^Results expected within/i.test(issue)){warnings.push(warn('results-soon','Results due soon',issue.replace(/^Results expected within 14 days: /,'Results expected around ')+'. Consider waiting for the numbers.',0));continue;}
   if(/^Ex-dividend/i.test(issue)){warnings.push(warn('dividend','Ex-dividend date',issue+'.',0));continue;}
   const title=issue.replace(/^Possible material news: /,'');
   if(SERIOUS_EVENT.test(title)){serious.push(title);continue;}
   headlines++;if(sample.length<3)sample.push(title);
  }
- if(headlines)warnings.push(warn('headlines','Recent company headlines',`${headlines} recent headline${headlines===1?'':'s'} to skim: ${sample.join(' · ')}`));
+ if(headlines)warnings.push(warn('headlines','Recent company headlines',`${headlines} recent headline${headlines===1?'':'s'} to skim: ${sample.join(' · ')}`,0));
  return {serious,warnings};
 }

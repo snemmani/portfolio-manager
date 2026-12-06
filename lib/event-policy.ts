@@ -30,7 +30,7 @@ export function eventSafety(event:any,ack?:string,now=Date.now(),review?:any){
   return {clear:false,status:'paused',reason:'Serious company event — review before buying: '+serious.join(' · '),warnings:notes,serious};
  }
  if(serious.length)return {clear:true,status:'reviewed',reason:'The serious events were marked reviewed. Financial, valuation and price checks still apply.',warnings:notes,serious};
- return {clear:true,status:warnings.some(w=>w.weight)?'warning':'clear',reason:warnings.some(w=>w.weight)?'No serious red flag. '+notes.filter((_,i)=>warnings[i].weight).join(' '):'No serious red flag in the monitored news and calendar. This is not a complete news or governance review.',warnings:notes,serious};
+ return {clear:true,status:warnings.length?'warning':'clear',reason:warnings.length?'No serious red flag. '+notes.join(' '):'No serious red flag in the monitored news and calendar. This is not a complete news or governance review.',warnings:notes,serious};
 }
 /** Only a still-valid company case can account for routine results already analysed. */
 export function eventSafetyFor(discovery:any,ticker:string,now=Date.now()){

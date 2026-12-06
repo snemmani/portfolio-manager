@@ -153,6 +153,41 @@ def screen_checks(candidate):
   results.append({'bucket':screen['bucket'],'category':screen['category'],'failed':failed,'missing':missing,'passed':not failed and not missing})
  return results
 
+SECTOR_TTL=30*86400
+SECTOR_LOOKUPS=8
+
+def canonical_sector(provider_sector,financial=False):
+ """App sector from Yahoo's sector. Exposure caps use it: Industrials + Commodities = cyclical, Financials capped separately."""
+ s=provider_sector if isinstance(provider_sector,str) else ''
+ if financial or s=='Financial Services':return 'Financials'
+ if s in ['Technology','Healthcare','Industrials']:return s
+ if s.startswith('Consumer'):return 'Consumer'
+ if s in ['Basic Materials','Energy','Utilities']:return 'Commodities'
+ if s in ['Communication Services','Real Estate']:return 'Services'
+ return 'Unknown'
+
+def yahoo_sector(ticker):
+ info=yf.Ticker(ticker).info or {}
+ return {'sector':canonical_sector(info.get('sector')),'industry':str(info.get('industry') or 'Unknown')[:80]}
+
+def held_sectors(excluded,db,cached,lookup=yahoo_sector,limit=SECTOR_LOOKUPS,now=None):
+ """Sectors for held companies, so their value counts toward the cyclical, commodity and financial caps after purchase.
+ Uses the company's last screen, then a 30-day cache, then a bounded number of Yahoo lookups per run."""
+ now=now or time.time();db.execute('CREATE TABLE IF NOT EXISTS sectors(ticker TEXT PRIMARY KEY,updated REAL,sector TEXT,industry TEXT)')
+ stored={t:(u,s,i) for t,u,s,i in db.execute('SELECT ticker,updated,sector,industry FROM sectors')};out={};lookups=0
+ for ticker in sorted(excluded):
+  hit=cached.get(ticker)
+  if hit and hit[1].get('sector') not in [None,'Unknown']:out[ticker]={'sector':hit[1]['sector'],'industry':str(hit[1].get('industry') or 'Unknown')[:80]};continue
+  row=stored.get(ticker)
+  if row and row[0]>=now-SECTOR_TTL and row[1]!='Unknown':out[ticker]={'sector':row[1],'industry':row[2]};continue
+  if lookups>=limit:continue
+  lookups+=1
+  try:found=lookup(ticker)
+  except Exception:continue
+  if found.get('sector') in [None,'Unknown']:continue
+  db.execute('INSERT OR REPLACE INTO sectors VALUES(?,?,?,?)',(ticker,now,found['sector'],found.get('industry') or 'Unknown'));db.commit();out[ticker]=found
+ return out
+
 def enrich(item):
  ticker=item['ticker'];q=item['quote'];obj=yf.Ticker(ticker);gaps=[]
  try:info=obj.info or {}
@@ -182,7 +217,7 @@ def enrich(item):
  price=get('currentPrice','regularMarketPrice');quote_time=get('regularMarketTime');currency=info.get('currency',q.get('currency'));expected='INR' if item['market']=='IN' else 'USD'
  if not price or price<=0 or not quote_time or currency!=expected:gate['status']='watchlist' if gate['status']!='rejected' else 'rejected';gate['all_reasons'].append('Valid market price, timestamp and trading currency are required.')
  if metrics['financialCurrency']!=expected and gate['status']!='rejected':gate['status']='watchlist';gate['all_reasons'].append('Statement currency must match the trading currency; conversion is not inferred.')
- sector=info.get('sector',q.get('sector','Unknown'));canonical='Financials' if financial else 'Technology' if sector=='Technology' else 'Healthcare' if sector=='Healthcare' else 'Consumer' if sector.startswith('Consumer') else 'Industrials' if sector=='Industrials' else 'Commodities' if sector in ['Basic Materials','Energy','Utilities'] else 'Services'
+ canonical=canonical_sector(info.get('sector',q.get('sector')),financial)
  c={'ticker':ticker,'name':info.get('shortName',q.get('shortName',ticker)),'market':item['market'],'category':item['category'],'sector':canonical,'industry':info.get('industry','Unknown'),'currency':currency,'price':price,'quoteTime':quote_time,'status':gate['status'],'gateReasons':[s.replace('₹','$') if item['market']=='US' else s for s in gate['all_reasons']],'matchedScreens':item['matchedScreens'],'metrics':metrics,'metricEvidence':evidence,'annualSeries':series,'headlines':[],'evidenceGaps':gaps+['News/calendar checks run separately for proposed trades.','Full five-year forensic accounting, moat and management delivery are unverified.'],'sourceUrl':'https://finance.yahoo.com/quote/'+ticker+'/','screenedAt':stamp(),'criteriaVersion':VERSION}
  checks=screen_checks(c);passed=next((s for s in checks if s['passed']),None)
  if not passed and c['status']=='eligible':c['status']='watchlist';c['gateReasons']+=list(dict.fromkeys(x for s in checks for x in s['failed']+s['missing']))
@@ -199,7 +234,7 @@ def fair_order(items):
    if pool:out.append(pool.pop(0))
  return out
 
-def discover(excluded,cache_path=None,batch_size=BATCH_SIZE,screen=yf.screen,enricher=enrich):
+def discover(excluded,cache_path=None,batch_size=BATCH_SIZE,screen=yf.screen,enricher=enrich,sector_lookup=yahoo_sector):
  path=Path(cache_path or os.environ.get('ARTHAPALANA_SCREEN_CACHE',Path(__file__).resolve().parents[1]/'.runner-private'/'discovery.sqlite'));path.parent.mkdir(parents=True,exist_ok=True)
  db=sqlite3.connect(path);db.execute('CREATE TABLE IF NOT EXISTS metadata(id TEXT PRIMARY KEY,payload TEXT)');db.execute('CREATE TABLE IF NOT EXISTS companies(ticker TEXT PRIMARY KEY,updated REAL,payload TEXT)')
  row=db.execute("SELECT payload FROM metadata WHERE id='universe'").fetchone();universe=json.loads(row[0]) if row else None;now=time.time()
@@ -230,7 +265,8 @@ def discover(excluded,cache_path=None,batch_size=BATCH_SIZE,screen=yf.screen,enr
    c={**hit[1],'matchedScreens':item['matchedScreens']};candidates.append(c);evaluated.append(c)
   screens=[s for s in universe['screens'] if s['market']==market];markets[market]={'uniqueMatches':len(own),'evaluated':len(evaluated),'pending':len(own)-len(evaluated),'unverified':sum(c.get('assessmentState') in ['unverified','data_error'] for c in evaluated),'dataErrors':sum(c.get('assessmentState')=='data_error' for c in evaluated),'financialEligible':sum(c['status']=='eligible' for c in evaluated),'watchlist':sum(c['status']=='watchlist' for c in evaluated),'rejected':sum(c['status']=='rejected' for c in evaluated),'pages':sum(s['pages'] for s in screens),'queries':len(screens),'queriesComplete':sum(s['complete'] for s in screens),'paginationComplete':bool(screens) and all(s['complete'] for s in screens),'exchanges':EXCHANGES[market],'deferredByCapacity':sum(x['market']==market for x in items[MAX_COMPANIES:])}
  remaining=sum(not fresh(x) for x in selected)
- result={'asOf':datetime.fromtimestamp(universe['started'],timezone.utc).isoformat(),'source':'Yahoo Finance / yfinance paginated screener and annual statements','criteriaVersion':VERSION,'scope':'Nasdaq (Global Select, Global and Capital), NYSE, NYSE American and NSE; paginated Jarvis preliminary filters, followed by resumable financial checks. Not an exhaustive assessment of every exchange listing.','screens':universe['screens'],'candidates':candidates,'errors':universe['errors'],'coverage':{'markets':markets,'batchSize':batch_size,'processedThisBatch':len(batch),'pendingWork':remaining,'needsMore':remaining>0,'lastBatchAt':stamp(),'incompleteQueries':sum(not x['complete'] for x in universe['screens']),'maximumCompanies':MAX_COMPANIES,'pageSize':PAGE_SIZE,'maximumPagesPerQuery':MAX_PAGES,'methodology':{'roce':'Annual EBIT / average (assets − current liabilities).','interestCoverage':'Annual EBIT / absolute interest expense. Verified zero interest and positive EBIT meets the debt-service check without inventing an infinite ratio.','longTermDebtEquity':'Year-end long-term debt / equity; includes leases when only the combined reported line is available.','period':'Aligned annual statements; growth uses a 300–430-day comparative period. Yahoo preliminary filters can use TTM data, so a preliminary match is not a verified financial pass.'}}}
+ held=held_sectors(excluded,db,cached,sector_lookup)
+ result={'asOf':datetime.fromtimestamp(universe['started'],timezone.utc).isoformat(),'source':'Yahoo Finance / yfinance paginated screener and annual statements','criteriaVersion':VERSION,'scope':'Nasdaq (Global Select, Global and Capital), NYSE, NYSE American and NSE; paginated Jarvis preliminary filters, followed by resumable financial checks. Not an exhaustive assessment of every exchange listing.','screens':universe['screens'],'candidates':candidates,'errors':universe['errors'],'heldSectors':held,'coverage':{'markets':markets,'batchSize':batch_size,'processedThisBatch':len(batch),'pendingWork':remaining,'needsMore':remaining>0,'lastBatchAt':stamp(),'incompleteQueries':sum(not x['complete'] for x in universe['screens']),'maximumCompanies':MAX_COMPANIES,'pageSize':PAGE_SIZE,'maximumPagesPerQuery':MAX_PAGES,'methodology':{'roce':'Annual EBIT / average (assets − current liabilities).','interestCoverage':'Annual EBIT / absolute interest expense. Verified zero interest and positive EBIT meets the debt-service check without inventing an infinite ratio.','longTermDebtEquity':'Year-end long-term debt / equity; includes leases when only the combined reported line is available.','period':'Aligned annual statements; growth uses a 300–430-day comparative period. Yahoo preliminary filters can use TTM data, so a preliminary match is not a verified financial pass.'}}}
  db.close();return result
 
 if __name__=='__main__':

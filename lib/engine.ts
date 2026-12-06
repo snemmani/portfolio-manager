@@ -6,12 +6,24 @@ export type Quote = {ticker:string;price:number|null;currency:string;time:number
 export type Fundamentals = {series?:AnnualRow[];statementRate?:number|null;shares?:number|null;date:string|null;currency:string|null;roe:number|null;revenueGrowth:number|null;earningsGrowth:number|null;cashConversion:number|null;debtEquity:number|null;fcf:number|null;eps:number|null;bookPerShare:number|null;pe:number|null;pb:number|null;peg:number|null;fresh:boolean;error?:string};
 /** Holding role from a NocoDB note tag ("Role: Core" or "Role: Satellite"); the latest tagged note wins. */
 export function roleFromNote(note:unknown):'Core'|'Satellite'|null{const m=/\bRole:\s*(Core|Satellite)\b/i.exec(String(note||''));return m?(m[1].toLowerCase()==='core'?'Core':'Satellite'):null;}
-export const RULES = {single:15,trimTrigger:17,lowConviction:5,meaningful:5,cyclical:25,commodity:20,weakReturn:30,moderateAccounting:20,recentDays:90};
+export const RULES = {single:15,trimTrigger:17,lowConviction:5,meaningful:5,cyclical:25,commodity:20,financials:35,weakReturn:30,moderateAccounting:20,recentDays:90};
+/** Sectors used by the exposure caps (Industrials + Commodities = cyclical; Financials capped at about its Nifty 50 weight). */
+export const SECTOR_NAMES=['Financials','Technology','Healthcare','Consumer','Industrials','Commodities','Services'] as const;
+export type HeldSectors=Record<string,{sector:string;industry:string}>;
+/** Screener-published sectors for held companies, keeping only well-formed entries. */
+export function cleanHeldSectors(value:unknown):HeldSectors{
+ const out:HeldSectors={};if(!value||typeof value!=='object'||Array.isArray(value))return out;
+ for(const [ticker,v] of Object.entries(value as Record<string,any>).slice(0,500)){
+  if(!/^[A-Z0-9.&^-]{1,25}$/.test(ticker)||!v||!(SECTOR_NAMES as readonly string[]).includes(v.sector))continue;
+  out[ticker]={sector:v.sector,industry:typeof v.industry==='string'&&v.industry.trim()?v.industry.trim().slice(0,80):'Unknown'};
+ }
+ return out;
+}
 export const SECTORS:Record<string,string> = Object.fromEntries(Object.entries({Financials:['ABCAPITAL','AXISBANK','BSE','CANFINHOME','HDFCBANK','ICICIAMC','ICICIBANK','ICICIGI','NAM-INDIA','PFC','SBIN'],Technology:['ALLDIGI','HCLTECH','INFY','MASTEK','ORCL','TANLA','TCS'],Consumer:['ASIANPAINT','BRITANNIA','HAVELLS','HINDUNILVR','MARICO','TITAN'],Healthcare:['CAPLIPOINT','NATCOPHARM','VIMTALABS'],Industrials:['AGI','ASHOKLEY','INDUSTOWER','IRCTC','JKTYRE','KIRLPNU','LT','M&M','TMCV','TMPV'],Commodities:['COALINDIA','GAIL','GNFC','GSFC','JINDALSAW','MAHSEAMLES','NMDC','RELIANCE','ULTRACEMCO'],Services:['IEX','INDIAMART']}).flatMap(([s,ts])=>ts.map(t=>[t,s])));
 const num=(v:any)=>Number.isFinite(Number(v))?Number(v):0;
 const india=(t:string)=>/\.(NS|BO)$/.test(t);
 export function isStale(time:number|null,now=Date.now(),currency='INR'){return quoteFreshness(time,now,currency).stale;}
-export function ledger(rows:Row[],quotes:Record<string,Quote>,fx:number|null){
+export function ledger(rows:Row[],quotes:Record<string,Quote>,fx:number|null,heldSectors:HeldSectors={}){
  const portfolios:Record<string,any>={},warnings:string[]=[],tradeHistory:any[]=[];
  for(const r of [...rows].sort((a,b)=>(a.Date||'').localeCompare(b.Date||'')||a.Id-b.Id)){
  const portfolio=r.Portfolio?.trim()||'Default',ticker=r.Ticker?.trim().toUpperCase();if(!ticker)continue;
@@ -36,7 +48,7 @@ export function ledger(rows:Row[],quotes:Record<string,Quote>,fx:number|null){
  const rate=india(pos.ticker)?1:fx,q=quotes[pos.ticker];const shares=pos.lots.reduce((s:number,l:any)=>s+l.shares,0);p.realised+=rate===null?0:pos.realised*rate;
 
  const basis=pos.lots.reduce((s:number,l:any)=>s+l.shares*l.cost,0);const value=Number.isFinite(q?.price)&&q!.price!>0&&q?.currency===(india(pos.ticker)?'INR':'USD')&&rate!==null?shares*q!.price!*rate:null;
- const h={...pos,role:pos.role||'Satellite',shares,basisNative:basis,avg:shares>0?basis/shares:0,invested:rate===null?null:basis*rate,value,price:q?.price??null,currency:india(pos.ticker)?'INR':'USD',fx:rate,quote:q,sector:SECTORS[pos.ticker.replace(/\.(NS|BO)$/,'')]||'Unclassified',nonDiscretionary:pos.ticker==='ORCL',unrealised:value===null||rate===null?null:value-basis*rate,oldest:pos.lots[0]?.date,recent:pos.lots.some((l:any)=>(Date.now()-Date.parse(l.date))/86400000<=90)};
+ const h={...pos,role:pos.role||'Satellite',shares,basisNative:basis,avg:shares>0?basis/shares:0,invested:rate===null?null:basis*rate,value,price:q?.price??null,currency:india(pos.ticker)?'INR':'USD',fx:rate,quote:q,sector:SECTORS[pos.ticker.replace(/\.(NS|BO)$/,'')]||heldSectors[pos.ticker]?.sector||'Unclassified',...(!SECTORS[pos.ticker.replace(/\.(NS|BO)$/,'')]&&heldSectors[pos.ticker]?{industry:heldSectors[pos.ticker].industry}:{}),nonDiscretionary:pos.ticker==='ORCL',unrealised:value===null||rate===null?null:value-basis*rate,oldest:pos.lots[0]?.date,recent:pos.lots.some((l:any)=>(Date.now()-Date.parse(l.date))/86400000<=90)};
  tradeHistory.push(h);
  if(q?.currency!==(india(pos.ticker)?'INR':'USD')){h.invalid=true;warnings.push(`${p.name} / ${h.ticker}: quote currency mismatch; reconcile market data.`);}
  if(shares<=1e-8)continue;
@@ -127,11 +139,11 @@ export function deployment(portfolio:any,holdings:any[],budget:number,market:str
  if(!portfolio.complete)return {budget:available,reserve:available,allocations,reason:'Unpriced holdings prevent reliable portfolio sizing.'};
  const candidates=holdings.filter(h=>h.portfolio===portfolio.name&&h.action==='Add candidate'&&h.currency===(market==='India'?'INR':'USD')&&h.aggregateWeight<15&&!h.nonDiscretionary).sort((a,b)=>(a.fundamentals.peg??99)-(b.fundamentals.peg??99));
  const cyclicValue=holdings.filter(h=>h.portfolio===portfolio.name&&['Industrials','Commodities'].includes(h.sector)).reduce((s,h)=>s+(h.value||0),0);
- let cyclicRemaining=Math.max(0,portfolio.value*.25-cyclicValue),commodityRemaining=Math.max(0,portfolio.value*.20-holdings.filter(h=>h.portfolio===portfolio.name&&h.sector==='Commodities').reduce((s,h)=>s+(h.value||0),0));
+ let cyclicRemaining=Math.max(0,portfolio.value*.25-cyclicValue),commodityRemaining=Math.max(0,portfolio.value*.20-holdings.filter(h=>h.portfolio===portfolio.name&&h.sector==='Commodities').reduce((s,h)=>s+(h.value||0),0)),financialRemaining=Math.max(0,portfolio.value*RULES.financials/100-holdings.filter(h=>h.portfolio===portfolio.name&&h.sector==='Financials').reduce((s,h)=>s+(h.value||0),0));
  for(const h of candidates){const combinedTotal=h.combinedTotal;let cap=Math.min(remaining,Math.max(0,portfolio.value*.15-h.value),Math.max(0,combinedTotal*.15-h.aggregateValue));
- if(['Industrials','Commodities'].includes(h.sector))cap=Math.min(cap,cyclicRemaining);if(h.sector==='Commodities')cap=Math.min(cap,commodityRemaining);
+ if(['Industrials','Commodities'].includes(h.sector))cap=Math.min(cap,cyclicRemaining);if(h.sector==='Commodities')cap=Math.min(cap,commodityRemaining);if(h.sector==='Financials')cap=Math.min(cap,financialRemaining);
  const unit=h.price*h.fx,quantity=h.currency==='INR'?Math.floor(cap/unit):Math.floor(cap/unit*10000)/10000,amount=quantity*unit;
- if(quantity>0&&h.value+amount>=portfolio.value*.05){allocations.push({ticker:h.ticker,quantity,amount,price:h.price,currency:h.currency,category:h.category,reason:h.reasons.join(' ')});remaining-=amount;if(['Industrials','Commodities'].includes(h.sector))cyclicRemaining-=amount;if(h.sector==='Commodities')commodityRemaining-=amount;}
+ if(quantity>0&&h.value+amount>=portfolio.value*.05){allocations.push({ticker:h.ticker,quantity,amount,price:h.price,currency:h.currency,category:h.category,reason:h.reasons.join(' ')});remaining-=amount;if(['Industrials','Commodities'].includes(h.sector))cyclicRemaining-=amount;if(h.sector==='Commodities')commodityRemaining-=amount;if(h.sector==='Financials')financialRemaining-=amount;}
  }
  return {budget:available,reserve:remaining,allocations,reason:allocations.length?'Conditional additions to existing screened holdings. Confirm thesis, governance and forward risks before executing. Recheck if price gaps up more than 5%.':'Keep cash in reserve: no existing holding passes the available evidence and allocation gates. Consult new-stock discovery for potential entries; a complete qualitative review is still required.'};
 }

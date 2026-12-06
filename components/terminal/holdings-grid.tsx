@@ -6,15 +6,19 @@ import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
+  getExpandedRowModel,
   getSortedRowModel,
+  type ExpandedState,
   useReactTable,
   type SortingState,
   type RowData,
 } from '@tanstack/react-table';
-import { ArrowDown, ArrowUp, LockKeyhole } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, LockKeyhole } from 'lucide-react';
+import { groupByCompany } from '../../lib/company-groups';
+import { RULES } from '../../lib/engine';
 import { cn } from '@/lib/utils';
 import { inr, px, pct, qty, tone, symbol } from './format';
-import { SignalBadge, Sparkline, WeightBar, Empty } from './ui';
+import { SignalBadge, Sparkline, WeightBar, Empty, decisionSignal } from './ui';
 
 declare module '@tanstack/react-table' {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -28,37 +32,65 @@ type H = any;
 const col = createColumnHelper<H>();
 const returnPct = (h: H) => (holdingReturnPct(h));
 
-/** Dense, sortable holdings grid. Columns drop away by breakpoint; phones get stacked rows. */
+/** Every row is a company (so weights are all household shares); only companies in several portfolios expand. */
+const multi = (h: H) => h.isGroup && h.subRows.length > 1;
+
+/**
+ * Dense, sortable holdings grid. Columns drop away by breakpoint; phones get stacked rows.
+ * With `grouped`, rows are companies (household view) that expand into their portfolio holdings.
+ */
 export function HoldingsGrid({
   holdings,
   onSelect,
   search = '',
   limit,
   footer,
+  grouped = false,
+  householdValue,
 }: {
   holdings: H[];
   onSelect: (h: H) => void;
   search?: string;
   limit?: number;
   footer?: React.ReactNode;
+  grouped?: boolean;
+  householdValue?: number;
 }) {
   const [sorting, setSorting] = useState<SortingState>([{ id: 'value', desc: true }]);
+  const [expanded, setExpanded] = useState<ExpandedState>({});
   const columns = useMemo(
     () => [
       col.accessor('ticker', {
         header: 'Symbol',
-        cell: ({ row: { original: h } }) => (
+        cell: ({ row }) => {
+          const h = row.original;
+          if (row.depth > 0)
+            return (
+              <span className="flex min-w-0 items-center gap-1.5 pl-5 text-muted-foreground">
+                <span className="truncate md:hidden">{h.portfolio}</span>
+                <span className="hidden font-mono text-[12px] md:inline">{symbol(h.ticker)}</span>
+                {h.nonDiscretionary && <LockKeyhole className="size-3" aria-label="Locked plan" />}
+              </span>
+            );
+          return (
           <span className="flex min-w-0 items-center gap-1.5" title={h.sector}>
+            {row.getCanExpand() ? (
+              <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', row.getIsExpanded() && 'rotate-90')} aria-hidden />
+            ) : grouped ? (
+              <span className="w-3.5 shrink-0" aria-hidden />
+            ) : null}
             <span className="font-mono font-semibold text-foreground">{symbol(h.ticker)}</span>
+            {multi(h) && <span className="rounded-sm bg-raised px-1 font-mono text-[10px] text-muted-foreground" title={h.portfolio}>×{h.subRows.length}</span>}
             {h.nonDiscretionary && <LockKeyhole className="size-3 text-muted-foreground" aria-label="Locked plan" />}
             {h.quote?.stale && <span className="font-mono text-[10px] text-warn">DELAYED</span>}
           </span>
-        ),
+          );
+        },
         meta: { className: 'pl-3' },
       }),
       col.accessor('portfolio', {
         header: 'Portfolio',
-        cell: (c) => <span className="truncate text-muted-foreground">{c.getValue()}</span>,
+        cell: (c) => <span className="block truncate text-muted-foreground" title={c.getValue()}>{c.getValue()}</span>,
         meta: { className: 'hidden md:table-cell' },
       }),
       col.accessor('sector', {
@@ -80,26 +112,50 @@ export function HoldingsGrid({
         cell: (c) => <span className={tone(c.getValue())}>{pct(c.getValue())}</span>,
         meta: { num: true },
       }),
-      col.accessor('weight', { header: 'Weight', cell: (c) => <WeightBar weight={c.getValue()} />, meta: { num: true } }),
-      col.accessor('action', { header: 'Next step', cell: (c) => <SignalBadge action={c.row.original.decision?.group==='attention'?'Review':c.row.original.decision?.group==='buy'?'Buy':'Hold'} label={c.row.original.decision?.label} title={c.row.original.decision?.reason}/>, meta: { className: 'hidden md:table-cell' } }),
+      col.accessor('weight', {
+        header: grouped ? 'Household' : 'Weight',
+        cell: ({ row: { original: h } }) =>
+          h.isGroup ? (
+            <span className="inline-flex flex-col items-end" title={`Share of household value. The ${RULES.single}% limit and ${RULES.trimTrigger}% trim apply in each portfolio; largest: ${h.maxWeightPortfolio} ${Number(h.maxWeight).toFixed(1)}%.`}>
+              <span>{Number.isFinite(h.weight) ? `${h.weight.toFixed(1)}%` : '—'}</span>
+              {h.nearTrim && <span className="text-[10px] text-warn">{Number(h.maxWeight).toFixed(1)}% {h.maxWeightPortfolio}</span>}
+            </span>
+          ) : (
+            <WeightBar weight={h.weight} />
+          ),
+        meta: { num: true },
+      }),
+      col.accessor('action', { header: 'Next step', cell: (c) => <SignalBadge action={decisionSignal(c.row.original.decision)} label={c.row.original.decision?.label} title={c.row.original.decision?.reason}/>, meta: { className: 'hidden md:table-cell' } }),
       col.display({ id: 'trend', header: '1Y', cell: ({ row: { original: h } }) => <Sparkline points={h.quote?.history || []} />, meta: { className: 'hidden lg:table-cell pr-3' } }),
     ],
-    [],
+    [grouped],
   );
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? holdings.filter((h) => `${h.ticker} ${h.sector} ${h.portfolio} ${h.action} ${h.decision?.label||''}`.toLowerCase().includes(q)) : holdings;
   }, [holdings, search]);
+  const data = useMemo(() => (grouped ? groupByCompany(filtered, householdValue) : filtered), [grouped, filtered, householdValue]);
   const table = useReactTable({
-    data: filtered,
+    data,
     columns,
-    state: { sorting },
+    state: { sorting, expanded },
     onSortingChange: setSorting,
+    onExpandedChange: setExpanded,
+    getSubRows: (h: H) => (multi(h) ? h.subRows : undefined),
+    getRowId: (h: H, i, parent) => (h.isGroup ? h.key : `${parent ? parent.id + '/' : ''}${h.portfolio}:${h.ticker}:${i}`),
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
+    getExpandedRowModel: getExpandedRowModel(),
     sortDescFirst: true,
   });
-  const rows = table.getRowModel().rows.slice(0, limit ?? undefined);
+  // The limit counts companies (top-level rows); expanded portfolio rows come along with their company.
+  const rows = useMemo(() => {
+    const all = table.getRowModel().rows;
+    if (limit === undefined) return all;
+    let top = 0;
+    return all.filter((r) => (r.depth === 0 ? ++top <= limit : top <= limit));
+  }, [table.getRowModel().rows, limit]);
+  const activate = (row: (typeof rows)[number]) => (row.getCanExpand() ? row.toggleExpanded() : onSelect(row.original.isGroup ? row.original.subRows[0] : row.original));
 
   return (
     <div>
@@ -143,10 +199,11 @@ export function HoldingsGrid({
               <tr
                 key={row.id}
                 tabIndex={0}
-                onClick={() => onSelect(row.original)}
-                onKeyDown={(e) => e.key === 'Enter' && onSelect(row.original)}
-                aria-label={`Open ${row.original.ticker} in ${row.original.portfolio}`}
-                className="h-9 cursor-pointer border-b border-line/70 outline-none last:border-0 hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_2px_0_0_var(--t-accent)]"
+                onClick={() => activate(row)}
+                onKeyDown={(e) => e.key === 'Enter' && activate(row)}
+                aria-expanded={row.getCanExpand() ? row.getIsExpanded() : undefined}
+                aria-label={row.getCanExpand() ? `${row.original.ticker} in ${row.original.portfolio}; show each portfolio` : `Open ${row.original.ticker} in ${row.original.portfolio}`}
+                className={cn('h-9 cursor-pointer border-b border-line/70 outline-none last:border-0 hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_2px_0_0_var(--t-accent)]', row.depth > 0 && 'bg-raised/40 text-[12px]')}
               >
                 {row.getVisibleCells().map((cell) => {
                   const meta: any = cell.column.columnDef.meta || {};
@@ -164,24 +221,26 @@ export function HoldingsGrid({
 
       {/* Phones: stacked rows */}
       <ul className="divide-y divide-line sm:hidden">
-        {rows.map(({ original: h, id }) => (
-          <li key={id}>
-            <button onClick={() => onSelect(h)} className="grid w-full grid-cols-[1fr_auto] gap-x-3 gap-y-1 px-3 py-2.5 text-left active:bg-hover">
+        {rows.map((row) => { const h = row.original; return (
+          <li key={row.id} className={cn(row.depth > 0 && 'bg-raised/40')}>
+            <button onClick={() => activate(row)} aria-expanded={row.getCanExpand() ? row.getIsExpanded() : undefined} className={cn('grid w-full grid-cols-[1fr_auto] gap-x-3 gap-y-1 px-3 py-2.5 text-left active:bg-hover', row.depth > 0 && 'pl-8')}>
               <span className="flex min-w-0 items-center gap-1.5">
-                <span className="font-mono font-semibold">{symbol(h.ticker)}</span>
+                {row.getCanExpand() && <ChevronRight className={cn('size-3.5 text-muted-foreground transition-transform', row.getIsExpanded() && 'rotate-90')} aria-hidden />}
+                <span className={cn('font-mono font-semibold', row.depth > 0 && 'text-[13px] font-normal text-muted-foreground')}>{row.depth > 0 ? h.portfolio : symbol(h.ticker)}</span>
+                {multi(h) && <span className="rounded-sm bg-raised px-1 font-mono text-[10px] text-muted-foreground">×{h.subRows.length}</span>}
                 {h.nonDiscretionary && <LockKeyhole className="size-3 text-muted-foreground" />}
               </span>
               <span className="text-right font-mono tabular-nums">{inr(h.value)}</span>
               <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                <span className="truncate">{h.portfolio}</span>
-                <SignalBadge action={h.decision?.group==='attention'?'Review':h.decision?.group==='buy'?'Buy':'Hold'} label={h.decision?.label} title={h.decision?.reason}/>
+                {row.depth === 0 && <span className="truncate">{h.portfolio}</span>}
+                <SignalBadge action={decisionSignal(h.decision)} label={h.decision?.label} title={h.decision?.reason}/>
               </span>
               <span className={cn('text-right font-mono text-xs tabular-nums', tone(returnPct(h)))}>
-                {pct(returnPct(h))} · {(h.weight ?? 0).toFixed(1)}%
+                {pct(returnPct(h))} · <span className={cn(h.isGroup ? h.nearTrim && 'text-warn' : (h.weight ?? 0) > RULES.single && 'text-warn')}>{(h.weight ?? 0).toFixed(1)}%</span>
               </span>
             </button>
           </li>
-        ))}
+        ); })}
       </ul>
 
       {!rows.length && <Empty>No holdings match.</Empty>}

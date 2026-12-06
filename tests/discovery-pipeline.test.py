@@ -67,12 +67,29 @@ with tempfile.TemporaryDirectory() as tmp,patch.object(d,'stage_market',stage):
  c=d.discover(set(),path,batch_size=32,enricher=enrich)
  assert len(c['candidates'])==80 and not c['coverage']['needsMore']
  held=c['candidates'][0]['ticker'];before=len(enriched)
- filtered=d.discover({held},path,batch_size=32,enricher=enrich)
+ filtered=d.discover({held},path,batch_size=32,enricher=enrich,sector_lookup=lambda t:{'sector':'Commodities','industry':'Steel'})
  assert len(filtered['candidates'])==79 and len(enriched)==before
+ assert filtered['heldSectors']=={held:{'sector':'Commodities','industry':'Steel'}}, 'Held companies keep a sector for the exposure caps'
  db=sqlite3.connect(path);payload=json.loads(db.execute("SELECT payload FROM metadata WHERE id='universe'").fetchone()[0])
  changed=payload['items'][1]['ticker'];payload['items'][1]['matchedScreens'][0]['criteria']='ROE>20%'
  db.execute("UPDATE metadata SET payload=? WHERE id='universe'",(json.dumps(payload),));db.commit();db.close()
  d.discover(set(),path,batch_size=32,enricher=enrich)
  assert enriched[-1]==changed and len(enriched)==before+1, 'Changed criteria invalidate cached eligibility'
+
+# Held-company sectors: the last screen wins, then a 30-day cache; lookups are bounded and failures are skipped.
+assert [d.canonical_sector(x) for x in ['Financial Services','Basic Materials','Utilities','Consumer Defensive','Real Estate','',None,'Unknown']]==['Financials','Commodities','Commodities','Consumer','Services','Unknown','Unknown','Unknown']
+with tempfile.TemporaryDirectory() as tmp:
+ db=sqlite3.connect(str(Path(tmp)/'s.sqlite'));calls=[]
+ def look(t):
+  calls.append(t)
+  if t=='FAIL.NS':raise RuntimeError('offline')
+  return {'sector':'Unknown' if t=='NONE.NS' else 'Industrials','industry':'Machinery'}
+ cached={'SCREENED.NS':(0,{'sector':'Commodities','industry':'Steel'})}
+ out=d.held_sectors({'SCREENED.NS','A.NS','FAIL.NS','NONE.NS'},db,cached,look,limit=8,now=1000)
+ assert out=={'SCREENED.NS':{'sector':'Commodities','industry':'Steel'},'A.NS':{'sector':'Industrials','industry':'Machinery'}} and sorted(calls)==['A.NS','FAIL.NS','NONE.NS']
+ calls.clear();again=d.held_sectors({'A.NS'},db,{},look,now=1000+d.SECTOR_TTL-1)
+ assert again['A.NS']['sector']=='Industrials' and not calls, 'Cached sectors are reused for 30 days'
+ d.held_sectors({'A.NS'},db,{},look,now=1000+d.SECTOR_TTL+1);assert calls==['A.NS'], 'Expired sectors are looked up again'
+ calls.clear();d.held_sectors({'B.NS','C.NS','D.NS'},db,{},look,limit=2,now=5000);assert len(calls)==2, 'Lookups per run are bounded'
 
 print('PASS: >250-result pagination, exchange coverage, deduplication, partial/overlapping pages, aligned ratios, zero-interest evidence, missing periods and resumable >24-company batches.')

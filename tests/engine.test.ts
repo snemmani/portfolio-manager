@@ -25,6 +25,10 @@ const plan=deployment(dp,[dh],10000,'India');assert.equal(plan.budget,1000);asse
 assert.equal(deployment(dp,[{...dh,aggregateWeight:16}],1000,'India').reserve,1000);
 assert.equal(deployment({...dp,complete:false},[dh],1000,'India').allocations.length,0);
 assert.equal(isStale(null),true);assert.equal(isStale(Date.parse('2026-11-03T10:00:00Z')/1000,Date.parse('2026-11-03T13:00:00Z'),'INR'),false);
+// Held-company sectors: the reviewed SECTORS map wins, screener sectors fill gaps, the rest stay Unclassified.
+{const t=['SARDAEN.NS','HDFCBANK.NS','ZZZ.NS'],sb=ledger(t.map((x,i)=>row(i+1,'Buy',1,100,'2025-01-01',x)),Object.fromEntries(t.map(x=>[x,q(x)])),85,{'SARDAEN.NS':{sector:'Commodities',industry:'Steel'},'HDFCBANK.NS':{sector:'Technology',industry:'Software'}});
+ const by=(x:string)=>sb.holdings.find((h:any)=>h.ticker===x);
+ assert.equal(by('SARDAEN.NS').sector,'Commodities');assert.equal(by('SARDAEN.NS').industry,'Steel');assert.equal(by('HDFCBANK.NS').sector,'Financials');assert.equal(by('HDFCBANK.NS').industry,undefined);assert.equal(by('ZZZ.NS').sector,'Unclassified');}
 console.log('PASS: FIFO, explicit cash, missing prices/FX, oversells, corporate actions, ORCL lock, hidden locked-only portfolios, stale-price gates, recent-lot patience, sector gates and cash caps.');
 // Cash dates obey the same integrity boundary as stock trades.
 for(const date of ['2099-01-01','not-a-date','']){

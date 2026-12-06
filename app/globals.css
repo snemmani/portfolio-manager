@@ -16,46 +16,47 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
-  --t-bg: #f4f6f8;
+  /* Ink indigo brand, marigold for "needs you"; green and red only for money gained and lost. */
+  --t-bg: #f5f6fa;
   --t-panel: #ffffff;
-  --t-raised: #eef1f4;
-  --t-hover: #e6eaef;
-  --t-border: #d9dee5;
-  --t-border-strong: #c3cad4;
-  --t-text: #0f1720;
-  --t-muted: #5b6675;
-  --t-accent: #0b7f75;
-  --t-accent-soft: #e3f3f1;
+  --t-raised: #eef0f6;
+  --t-hover: #e6e9f2;
+  --t-border: #dcdfe8;
+  --t-border-strong: #c5cad8;
+  --t-text: #12151f;
+  --t-muted: #5d6477;
+  --t-accent: #4450c8;
+  --t-accent-soft: #e9ebfb;
   --t-on-accent: #ffffff;
-  --t-gain: #17803d;
-  --t-gain-soft: #e6f4ea;
-  --t-loss: #c62f35;
+  --t-gain: #17804a;
+  --t-gain-soft: #e5f4ec;
+  --t-loss: #c03338;
   --t-loss-soft: #fbeaea;
-  --t-warn: #9a6700;
-  --t-warn-soft: #fbf3dc;
-  --t-info: #1f62c9;
-  --t-info-soft: #e7effb;
+  --t-warn: #a8650a;
+  --t-warn-soft: #fcf1dc;
+  --t-info: #2f6f99;
+  --t-info-soft: #e5f0f7;
 }
 :root[data-theme="dark"] {
-  --t-bg: #0b0f14;
-  --t-panel: #11161d;
-  --t-raised: #181f28;
-  --t-hover: #1e2631;
-  --t-border: #252e3a;
-  --t-border-strong: #34404f;
-  --t-text: #e6eaf0;
-  --t-muted: #8a96a8;
-  --t-accent: #2ec4b6;
-  --t-accent-soft: #10302d;
-  --t-on-accent: #04110f;
-  --t-gain: #3fb950;
-  --t-gain-soft: #12271a;
-  --t-loss: #f2555a;
-  --t-loss-soft: #2d1416;
-  --t-warn: #e3b341;
-  --t-warn-soft: #2b2310;
-  --t-info: #58a6ff;
-  --t-info-soft: #0f2237;
+  --t-bg: #0d1017;
+  --t-panel: #141821;
+  --t-raised: #1b202b;
+  --t-hover: #222836;
+  --t-border: #2a3140;
+  --t-border-strong: #3a4356;
+  --t-text: #e8eaf2;
+  --t-muted: #9098ab;
+  --t-accent: #8f97ff;
+  --t-accent-soft: #1f2347;
+  --t-on-accent: #0b0d1f;
+  --t-gain: #4cc38a;
+  --t-gain-soft: #11291f;
+  --t-loss: #f06a6a;
+  --t-loss-soft: #2e1618;
+  --t-warn: #f2b13c;
+  --t-warn-soft: #2d2412;
+  --t-info: #7fb3d5;
+  --t-info-soft: #13263a;
 }
 
 @theme inline {

@@ -1,3 +1,4 @@
+import {RULES} from './engine';
 /** News must not depend on an affordable order, an open session or a working FX quote. */
 export function newsTargets(snap:any,live:any){
  const held=snap.holdings.filter((h:any)=>!h.nonDiscretionary&&['Add candidate','Trim','Profit review','Thesis review','Exit review'].includes(h.action)).map((h:any)=>h.ticker);
@@ -11,7 +12,7 @@ export function marketTargets(snap:any,live:any){
  const queues=snap.portfolios.filter((p:any)=>p.complete&&p.cash>0).map((p:any)=>{
   const own=snap.holdings.filter((h:any)=>h.portfolio===p.name);
   const exposure=(predicate:(h:any)=>boolean)=>own.filter(predicate).reduce((s:number,h:any)=>s+(h.value||0),0);
-  const cyclic=exposure(h=>['Industrials','Commodities'].includes(h.sector)),commodity=exposure(h=>h.sector==='Commodities'),value=exposure(h=>h.category==='C');
+  const cyclic=exposure(h=>['Industrials','Commodities'].includes(h.sector)),commodity=exposure(h=>h.sector==='Commodities'),value=exposure(h=>h.category==='C'),financial=exposure(h=>h.sector==='Financials');
   // Oldest/unknown event coverage first so early alphabetical entries cannot monopolize every review.
   const priority=(c:any)=>Date.parse(live.discovery.events?.[c.ticker]?.checkedAt||'')||0;
   const pools=['IN','US'].map(m=>live.discovery.candidates.filter((c:any)=>{
@@ -22,6 +23,7 @@ export function marketTargets(snap:any,live:any){
    let cap=Math.min(p.cash,p.value*.05,Math.max(0,snap.totals.value*.15-aggregate));
    if(['Industrials','Commodities'].includes(c.sector))cap=Math.min(cap,Math.max(0,p.value*.25-cyclic));
    if(c.sector==='Commodities')cap=Math.min(cap,Math.max(0,p.value*.20-commodity));
+   if(c.sector==='Financials')cap=Math.min(cap,Math.max(0,p.value*RULES.financials/100-financial));
    if(c.category==='C')cap=Math.min(cap,Math.max(0,p.value*.15-value));
    const quantity=c.currency==='INR'?Math.floor(cap/unit):Math.floor(cap/unit*10000)/10000;
    return quantity>0&&quantity*unit>=p.value*.03;

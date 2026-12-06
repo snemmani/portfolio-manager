@@ -15,7 +15,7 @@ import { date } from './shared';
 import { JarvisScorecard } from './scorecard';
 import { ReportEvidence } from '../report-evidence';
 import { PriceChart } from '../terminal/price-chart';
-import { SignalBadge, Segmented } from '../terminal/ui';
+import { SignalBadge, Segmented, decisionSignal } from '../terminal/ui';
 import { inr, px, pct, qty, tone, symbol } from '../terminal/format';
 import { cn } from '@/lib/utils';
 
@@ -60,7 +60,7 @@ export default function HoldingDrawer({ selected, setSelected, showExecution, po
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-mono text-lg font-semibold">{symbol(h.ticker)}</h2>
-              <SignalBadge action={h.decision?.group==='attention'?'Review':h.decision?.group==='buy'?'Buy':'Hold'} label={h.decision?.label} title={h.decision?.reason}/>
+              <SignalBadge action={decisionSignal(h.decision)} label={h.decision?.label} title={h.decision?.reason}/>
               <RoleTag role={h.role} locked={h.nonDiscretionary}/>
             </div>
             <div className="mt-0.5 truncate text-xs text-muted-foreground">

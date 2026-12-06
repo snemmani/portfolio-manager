@@ -91,7 +91,7 @@ export function fundamentalCheck(discovery:any,ticker:string,price?:number|null,
  // Cross-source data notes are shown but do not count toward the warning total (definitions legitimately differ).
  // The numerical bridge is evaluated live so rule changes apply to stored reviews; its cross-checks are shown as warnings.
  const bridge=purpose==='purchase'?financialAssumptionReview(r,financial):null;
- const allWarnings=[...warnings,...eventWarnings.filter(w=>w.weight).map(w=>`${w.label}: ${w.detail}`),...researchNotes,...notes,...(r.financialAssumptionWarnings||[]).filter((w:string)=>!bridge?.warnings.includes(w)),...(bridge?.warnings||[])];
+ const allWarnings=[...warnings,...eventWarnings.map(w=>`${w.label}: ${w.detail}`),...researchNotes,...notes,...(r.financialAssumptionWarnings||[]).filter((w:string)=>!bridge?.warnings.includes(w)),...(bridge?.warnings||[])];
  if(purpose==='purchase')gates.push({id:'expectedReturn',label:`Five-year total return ≥${Math.round(potential.hurdle*100)}%`,stage:'research',status:!potential.known||!Number.isFinite(price)||price!<=0?'unknown':potential.passes?'pass':'fail',detail:potential.reason});
  // The numerical earnings/dividend/valuation bridge gates buying only; holding and sale decisions use the business case.
  const assumptionIssues=bridge?.blockers||[];
